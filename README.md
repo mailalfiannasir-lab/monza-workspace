@@ -1,4 +1,4 @@
-# Monza Workspace – versi website
+# Monza Workspace Online – versi website
 
 Tampilan Monza Coffee Workspace untuk browser (laptop & HP). Data **tidak** disimpan di repository ini: website membaca folder data Monza di OneDrive lewat login Microsoft.
 

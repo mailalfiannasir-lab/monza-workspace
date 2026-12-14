@@ -1,4 +1,4 @@
-// Monza Workspace – versi website (tahap W6: peralihan – bisa dibuka tanpa internet, iPhone memakai website; W5: Pengaturan & Admin bisa disimpan; W4.1: form Invoice rapi di HP; W4: cek closing, HPP, laporan; W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
+// Monza Workspace Online V1.0 – versi website (tahap W6: peralihan – bisa dibuka tanpa internet, iPhone memakai website; W5: Pengaturan & Admin bisa disimpan; W4.1: form Invoice rapi di HP; W4: cek closing, HPP, laporan; W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
 // Pengganti "pintu" window.monza milik aplikasi desktop (preload.js + main.js) untuk browser.
 // Layar (app/*.html, app.js) dipakai apa adanya; yang berbeda hanya asal data:
 //   desktop  → folder OneDrive di laptop (Electron)
@@ -8,7 +8,7 @@
 'use strict';
 (() => {
 window.MONZA_WEB = true; // app.js: filter & sort ringkas untuk HP (W3.1)
-const VERSI_WEB = 'W6';
+const VERSI_WEB = 'Online V1.0'; // nama rilis (14 Des 2026) = tahap website W6, kode V18.3
 const CLIENT_ID = '66b0fb81-0a13-4e69-87b8-b8c94c04b9b9'; // aplikasi Microsoft "Monza Workspace iPhone" (alamat balik …/monza-workspace/ ditambah 14 Des 2026)
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const SCOPE = 'Files.ReadWrite offline_access';
