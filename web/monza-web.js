@@ -1,4 +1,4 @@
-// Monza Workspace – versi website (tahap W4.1: form Invoice rapi di HP; W4: cek closing, HPP, laporan; W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
+// Monza Workspace – versi website (tahap W5: Pengaturan & Admin bisa disimpan; W4.1: form Invoice rapi di HP; W4: cek closing, HPP, laporan; W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
 // Pengganti "pintu" window.monza milik aplikasi desktop (preload.js + main.js) untuk browser.
 // Layar (app/*.html, app.js) dipakai apa adanya; yang berbeda hanya asal data:
 //   desktop  → folder OneDrive di laptop (Electron)
@@ -8,14 +8,14 @@
 'use strict';
 (() => {
 window.MONZA_WEB = true; // app.js: filter & sort ringkas untuk HP (W3.1)
-const VERSI_WEB = 'W4.1';
+const VERSI_WEB = 'W5';
 const CLIENT_ID = '66b0fb81-0a13-4e69-87b8-b8c94c04b9b9'; // aplikasi Microsoft "Monza Workspace iPhone" (alamat balik …/monza-workspace/ ditambah 14 Des 2026)
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const SCOPE = 'Files.ReadWrite offline_access';
 const G = 'https://graph.microsoft.com/v1.0';
 const FOLDER_DEF = '2. Areas/Bussiness/Monza Coffee/Monza Coffee App/Monza Coffe Workspace App/Data Aplikasi';
-// Bagian (zona) yang sudah boleh disimpan dari website. W2: Operation · W3: + Commerce & Finance. Pengaturan (adm) lihat saja sampai W5.
-const ZONA_WEB = new Set(['op', 'cf']);
+// Bagian (zona) yang sudah boleh disimpan dari website. W2: Operation · W3: + Commerce & Finance · W5: + Pengaturan (Admin).
+const ZONA_WEB = new Set(['op', 'cf', 'adm']);
 window.MONZA_LIHAT = z => !ZONA_WEB.has(z);
 const PERAN = { admin: ['cf', 'op', 'adm'], commerce: ['cf'], operation: ['op'] };
 
@@ -342,7 +342,7 @@ async function kirimAntrean() {
 }
 function panelAntrean() {
   const L = ANTRE; if (!L.length) return segarkan(true);
-  const LBL = { events: 'event', paket: 'paket', klien: 'klien', penawaran: 'penawaran', promo: 'promo', bahan: 'bahan', menu: 'menu', closing: 'closing', setkemasan: 'set kemasan', peralatan: 'peralatan', persiapan: 'persiapan bahan', kas: 'catatan kas', hargajual: 'harga jual', invoices: 'invoice', 'doc:kas': 'dompet Kas' };
+  const LBL = { 'doc:profil': 'Data Monza', events: 'event', paket: 'paket', klien: 'klien', penawaran: 'penawaran', promo: 'promo', bahan: 'bahan', menu: 'menu', closing: 'closing', setkemasan: 'set kemasan', peralatan: 'peralatan', persiapan: 'persiapan bahan', kas: 'catatan kas', hargajual: 'harga jual', invoices: 'invoice', 'doc:kas': 'dompet Kas' };
   const nm = q => { const d = q.out || (q.lama || {}); return (d.nama || d.no || d.ket || q.id || '').toString(); };
   const g = layar(`<h1>Antrean ubahan</h1>
     <p class="lead">Ubahan yang dibuat di browser ini tetapi belum tersimpan di OneDrive.</p>
@@ -369,7 +369,7 @@ async function simpanDoc(name, d, expectRev) { // dokumen tunggal (mis. finance/
   return tulisRel('doc:' + name, DOCS[name], d, { expectRev: expectRev || 0, doc: true });
 }
 async function tulisRel(col, rel, rec, opts) {
-  const antre = () => { const out = { ...rec, ...jejak({ _rev: opts.isNew ? 0 : (opts.expectRev || 0) }) }; keAntrean({ op: 'save', col, id: rel, rel, out, isNew: !!opts.isNew, expectRev: opts.isNew ? 0 : (opts.expectRev || 0) }); toast('Tanpa internet: ubahan disimpan di antrean browser dan dikirim otomatis saat online.'); return { ok: true, rec: out, antre: true }; };
+  const antre = () => { const out = { ...rec, ...jejak({ _rev: opts.isNew ? 0 : (opts.expectRev || 0) }) }; keAntrean({ op: 'save', col, id: rel, rel, out, isNew: !!opts.isNew, expectRev: opts.isNew ? 0 : (opts.expectRev || 0) }); setTimeout(() => toast('Tanpa internet: ubahan disimpan di antrean browser dan dikirim otomatis saat online.'), 450); return { ok: true, rec: out, antre: true }; };
   if (menunggu().length || !navigator.onLine) return antre(); // urutan dijaga: ubahan baru menunggu ubahan sebelumnya
   try {
     const cur = await gBacaRel(rel);
@@ -393,7 +393,7 @@ async function hapusWeb(col, id, expectRev) {
   if (!COLS[col]) throw new Error('Koleksi tidak dikenal: ' + col);
   if (!bolehTulis(col)) return DITOLAK;
   const rel = relRec(col, safeId(id));
-  const antre = () => { keAntrean({ op: 'del', col, id, rel, expectRev, lama: (baca(rel) || null) }); toast('Tanpa internet: hapus disimpan di antrean browser dan dikirim saat online.'); return { ok: true, antre: true }; };
+  const antre = () => { keAntrean({ op: 'del', col, id, rel, expectRev, lama: (baca(rel) || null) }); setTimeout(() => toast('Tanpa internet: hapus disimpan di antrean browser dan dikirim saat online.'), 450); return { ok: true, antre: true }; };
   if (menunggu().length || !navigator.onLine) return antre();
   try {
     const cur = await gBacaRel(rel);
@@ -434,6 +434,87 @@ async function pickGopayWeb() {
   return out;
 }
 
+// ---------- W5: Pengaturan & Admin dari website (aturan sama dengan main.js laptop) ----------
+// Perlu internet (tidak lewat antrean): akun & kata sandi, cadangan data, membereskan salinan konflik.
+const adminWeb = () => !!(SESI && SESI.peran === 'admin' && ZONA_WEB.has('adm'));
+const PERLU_ONLINE = { ok: false, msg: 'Perlu internet. Sambungkan lalu coba lagi.' };
+const hexAcak = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+async function hashSandiWeb(sandi, salt) { const enc = x => new TextEncoder().encode(String(x)); return hex(await window.scrypt.scrypt(enc(sandi), enc(salt), 16384, 8, 1, 32)); }
+async function akunSetWeb(u) {
+  if (!adminWeb()) return DITOLAK;
+  if (!navigator.onLine) return PERLU_ONLINE;
+  if (!window.scrypt) return { ok: false, msg: 'Pustaka kata sandi belum termuat. Muat ulang halaman.' };
+  try {
+    const cur = await gBacaRel(AKUN);
+    if (!cur || !cur.data) return { ok: false, msg: 'File akun tidak terbaca.' };
+    const users = JSON.parse(JSON.stringify(cur.data.users || []));
+    const nama = String(u.nama || '').trim(); if (!nama) return { ok: false, msg: 'Nama akun wajib diisi.' };
+    if (!PERAN[u.peran]) return { ok: false, msg: 'Peran tidak dikenal.' };
+    let x = users.find(y => y.id === u.id);
+    if (!x) { x = { id: 'u' + Date.now().toString(36) }; users.push(x); }
+    if (x.id === 'admin' && u.peran !== 'admin') return { ok: false, msg: 'Akun Admin utama harus tetap berperan Admin.' };
+    x.nama = nama; x.peran = u.peran; x.aktif = u.aktif !== false || x.id === 'admin';
+    if (u.sandi) { if (String(u.sandi).length < 4) return { ok: false, msg: 'Kata sandi minimal 4 huruf/angka.' }; x.salt = hexAcak(16); x.hash = await hashSandiWeb(u.sandi, x.salt); }
+    const out = { ...cur.data, users, ...jejak(cur.data) };
+    const w = await gTulis(AKUN, out, cur.etag);
+    if (w === 'konflik') return { ok: false, msg: 'Akun baru saja diubah di perangkat lain. Buka ulang Pengaturan lalu coba lagi.' };
+    cacheTulis(AKUN, w, out);
+    if (SESI && SESI.id === x.id) { SESI = { id: x.id, nama: x.nama, peran: x.peran }; SS.set(K_SESI, SESI); }
+    return { ok: true, akun: users.map(akunPublik) };
+  } catch (e) { return { ok: false, msg: putus(e) ? PERLU_ONLINE.msg : (e.message || 'Akun gagal disimpan.') }; }
+}
+// Cadangan: OneDrive menyalin seluruh folder Data Aplikasi ke folder baru bertanggal di sebelahnya (penyalinan berjalan di OneDrive).
+async function cadangkanWeb() {
+  if (!adminWeb()) return DITOLAK;
+  if (!navigator.onLine) return PERLU_ONLINE;
+  try {
+    const r0 = await gFetch(pathUrl(CFG.folder) + '?$select=id,name,parentReference,folder', { cache: 'no-store' }); if (!r0.ok) throw gErr(r0);
+    const root = await r0.json(), induk = CFG.folder.split('/').slice(0, -1).join('/');
+    const now = new Date(), p2 = n => String(n).padStart(2, '0');
+    const stamp = now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-' + p2(now.getDate()) + ' ' + p2(now.getHours()) + p2(now.getMinutes());
+    let nama = 'Cadangan Data Aplikasi - ' + stamp, i = 2;
+    while ((await gFetch(pathUrl(induk + '/' + nama) + '?$select=id', { cache: 'no-store' })).ok) nama = 'Cadangan Data Aplikasi - ' + stamp + ' (' + i++ + ')';
+    const rc = await gFetch(G + '/me/drive/items/' + root.id + '/copy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parentReference: { driveId: root.parentReference && root.parentReference.driveId, id: root.parentReference && root.parentReference.id }, name: nama }) });
+    if (rc.status !== 202 && !rc.ok) throw gErr(rc);
+    const files = IDX ? IDX.size : 0, isi = root.folder ? root.folder.childCount : 0, t0 = Date.now();
+    let selesai = false;
+    while (Date.now() - t0 < 45000) { // tunggu folder cadangan muncul dengan isi lengkap (tanpa memakai alamat pemantau OneDrive)
+      await new Promise(r => setTimeout(r, 1500));
+      const rr = await gFetch(pathUrl(induk + '/' + nama) + '?$select=id,folder', { cache: 'no-store' }).catch(() => null);
+      if (rr && rr.ok) { const m = await rr.json(); if (m.folder && m.folder.childCount >= isi) { selesai = true; break; } }
+    }
+    return { ok: true, folder: 'OneDrive/' + induk + '/' + nama + (selesai ? '' : ' (OneDrive masih menyalin – cek lagi beberapa menit lagi)'), files };
+  } catch (e) { return { ok: false, msg: putus(e) ? PERLU_ONLINE.msg : (e.message || 'Cadangan gagal dibuat.') }; }
+}
+// Salinan konflik: 'keep' = pakai salinan ini sebagai data utama, 'drop' = buang salinan ini. File yang diganti/dibuang dipindah ke _cadangan_konflik (tidak dihapus).
+async function folderCadKonflik() {
+  const r = await gFetch(pathUrl(CFG.folder + '/_cadangan_konflik') + '?$select=id', { cache: 'no-store' });
+  if (r.ok) return (await r.json()).id;
+  const c = await gFetch(G + '/me/drive/items/' + S.root + '/children', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '_cadangan_konflik', folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }) });
+  if (c.ok) return (await c.json()).id;
+  if (c.status === 409) { const g = await gFetch(pathUrl(CFG.folder + '/_cadangan_konflik') + '?$select=id', { cache: 'no-store' }); if (g.ok) return (await g.json()).id; }
+  throw gErr(c);
+}
+async function pindahItem(id, body) { const r = await gFetch(G + '/me/drive/items/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); if (!r.ok) throw gErr(r); return r.json(); }
+async function resolveWeb(rel, action) {
+  if (!adminWeb()) return DITOLAK;
+  if (!navigator.onLine) return PERLU_ONLINE;
+  try {
+    const col = Object.keys(COLS).find(k => rel.startsWith(COLS[k].dir + '/'));
+    if (!col || rel.includes('..')) return { ok: false };
+    const cur = await gBacaRel(rel); if (!cur) return { ok: false };
+    const bak = await folderCadKonflik(), stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    if (action === 'keep') {
+      if (!cur.data) return { ok: false };
+      const mainRel = COLS[col].dir + '/' + keyOf(col, cur.data) + '.json', main = await gBacaRel(mainRel).catch(() => null);
+      if (main) await pindahItem(main.id, { parentReference: { id: bak }, name: stamp + '-' + mainRel.split('/').pop() });
+      await pindahItem(cur.id, { name: mainRel.split('/').pop() });
+    } else await pindahItem(cur.id, { parentReference: { id: bak }, name: stamp + '-' + rel.split('/').pop() });
+    await sinkron();
+    return { ok: true };
+  } catch (e) { return { ok: false, msg: putus(e) ? PERLU_ONLINE.msg : e.message }; }
+}
+
 // ---------- window.monza versi browser ----------
 const api = {
   info: async () => { await SIAP; return { name: 'Monza Coffee Workspace', version: VERSI_WEB, device: DEVICE, folder: 'OneDrive/' + CFG.folder, platform: 'web' }; },
@@ -461,9 +542,9 @@ const api = {
   },
   save: async (col, rec, opts) => { await SIAP; return simpanWeb(col, rec, opts || {}); },
   del: async (col, id, expectRev) => { await SIAP; return hapusWeb(col, id, expectRev); },
-  resolve: async () => DITOLAK,
-  getProfil: async () => { await SIAP; if (!SESI) return { data: null, rev: 0 }; const d = baca(PROFIL); return d && !d._rusak ? { data: d, rev: d._rev || 0 } : { data: null, rev: 0 }; },
-  setProfil: async () => DITOLAK,
+  resolve: async (file, action) => { await SIAP; return resolveWeb(file, action); },
+  getProfil: async () => { await SIAP; if (!SESI) return { data: null, rev: 0 }; const d = PROFIL in LOKAL ? LOKAL[PROFIL] : baca(PROFIL); return d && !d._rusak ? { data: d, rev: d._rev || 0 } : { data: null, rev: 0 }; },
+  setProfil: async (p, expectRev) => { await SIAP; if (!adminWeb()) return DITOLAK; return tulisRel('doc:profil', PROFIL, p, { expectRev: expectRev || 0, doc: true }); },
   importV1: async () => DITOLAK,
   getDoc: async name => { await SIAP; if (!DOCS[name]) throw new Error('Dokumen tidak dikenal'); if (!SESI) return { data: null, rev: 0 }; const d = DOCS[name] in LOKAL ? LOKAL[DOCS[name]] : baca(DOCS[name]); return d && !d._rusak ? { data: d, rev: d._rev || 0 } : { data: null, rev: 0 }; },
   setDoc: async (name, d, expectRev) => { await SIAP; return simpanDoc(name, d, expectRev); },
@@ -504,8 +585,8 @@ const api = {
   },
   logout: async () => { SESI = null; SS.del(K_SESI); return { ok: true }; },
   akunList: async () => { await SIAP; if (!SESI || SESI.peran !== 'admin') return DITOLAK; const a = akunData(); return { ok: true, akun: ((a && a.users) || []).map(akunPublik), rev: a ? a._rev || 0 : 0, by: a ? a._by || '' : '' }; },
-  akunSet: async () => DITOLAK,
-  backup: async () => DITOLAK,
+  akunSet: async u => { await SIAP; return akunSetWeb(u); },
+  backup: async () => { await SIAP; return cadangkanWeb(); },
   migrasi: async () => DITOLAK,
   migrasiUndo: async () => DITOLAK,
   akunIphone: async () => DITOLAK,
@@ -557,7 +638,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Tahap lihat saja: semua halaman (termasuk Beranda & Pengaturan) memakai mode "hanya lihat" milik app.js
   const v = document.getElementById('view');
   // Beranda, Alur & Pengaturan (Admin) belum bisa menyimpan dari website: paksa mode hanya-lihat; bagian Commerce/Finance/Operation diatur app.js per zona
-  const paksaLihat = () => !/^#\/(commerce|finance|operation)\//.test(location.hash);
+  const paksaLihat = () => !/^#\/((commerce|finance|operation)\/|pengaturan)/.test(location.hash); // W5: Pengaturan diatur app.js (Admin)
   if (v) new MutationObserver(() => { if (paksaLihat() && !v.classList.contains('ro')) { v.classList.add('ro'); v.appendChild(document.createComment('lihat')); } }).observe(v, { attributes: true, attributeFilter: ['class'], childList: true });
 });
 })();

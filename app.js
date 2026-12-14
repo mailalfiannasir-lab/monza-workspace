@@ -3034,7 +3034,7 @@ ROUTES['pengaturan'] = () => {
     }
     if (a === 'keep' || a === 'drop') {
       if (!sure(b)) return;
-      const c = CONF[+b.dataset.i]; const r = await api.resolve(c.file, a); if (!r.ok) { toast('Gagal membereskan salinan.', 1); return; }
+      const c = CONF[+b.dataset.i]; const r = await api.resolve(c.file, a); if (!r.ok) { toast((r && r.msg) || 'Gagal membereskan salinan.', 1); return; }
       await loadAll(); renderSide(); toast(a === 'keep' ? 'Salinan dipakai; data lama dipindah ke _cadangan_konflik.' : 'Salinan dipindah ke _cadangan_konflik.'); const d = dirty; draw(); dirty = d; renderAlerts();
     }
     if (a === 'qrdel') { F.qris = ''; dirty = true; draw(); }

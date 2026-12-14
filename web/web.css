@@ -152,3 +152,12 @@ input[type=date]::-webkit-date-and-time-value,input[type=month]::-webkit-date-an
 /* Ikon urutan di judul kolom: garis biasa, bukan emoji */
 .tbl th .ar svg{display:inline-block;vertical-align:-2px;width:11px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .tbl th .ar{font-size:0}
+
+/* ---------- W5: Pengaturan di website ---------- */
+/* Yang khusus aplikasi laptop tidak tampil di website: ganti folder data, impor Monza Invoice V1, batalkan pemindahan V14 */
+#view [data-a=folder],#view [data-a=migundo],#view .card:has([data-a=v1]){display:none!important}
+/* Akun & peran di HP: Nama, Peran, Kata sandi baru masing-masing satu baris; tombol Simpan di bawahnya (tidak terpotong) */
+@media (max-width:900px){
+  .ln.akun-ln>label{flex-basis:100%}
+  .ln.akun-ln>.btn:last-child{flex:0 0 auto;margin-left:0;min-width:110px}
+}
