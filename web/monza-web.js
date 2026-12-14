@@ -1,4 +1,4 @@
-// Monza Workspace – versi website (tahap W2: Operation bisa disimpan; bagian lain lihat saja)
+// Monza Workspace – versi website (tahap W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
 // Pengganti "pintu" window.monza milik aplikasi desktop (preload.js + main.js) untuk browser.
 // Layar (app/*.html, app.js) dipakai apa adanya; yang berbeda hanya asal data:
 //   desktop  → folder OneDrive di laptop (Electron)
@@ -7,14 +7,14 @@
 // setiap pembaruan hanya mengambil berkas yang berubah (Graph delta).
 'use strict';
 (() => {
-const VERSI_WEB = 'W2';
+const VERSI_WEB = 'W3';
 const CLIENT_ID = '66b0fb81-0a13-4e69-87b8-b8c94c04b9b9'; // aplikasi Microsoft "Monza Workspace iPhone" (alamat balik …/monza-workspace/ ditambah 14 Des 2026)
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const SCOPE = 'Files.ReadWrite offline_access';
 const G = 'https://graph.microsoft.com/v1.0';
 const FOLDER_DEF = '2. Areas/Bussiness/Monza Coffee/Monza Coffee App/Monza Coffe Workspace App/Data Aplikasi';
-// Bagian (zona) yang sudah boleh disimpan dari website. W2: Operation. Bagian lain tetap lihat saja (app.js boleh()).
-const ZONA_WEB = new Set(['op']);
+// Bagian (zona) yang sudah boleh disimpan dari website. W2: Operation · W3: + Commerce & Finance. Pengaturan (adm) lihat saja sampai W5.
+const ZONA_WEB = new Set(['op', 'cf']);
 window.MONZA_LIHAT = z => !ZONA_WEB.has(z);
 const PERAN = { admin: ['cf', 'op', 'adm'], commerce: ['cf'], operation: ['op'] };
 
@@ -28,6 +28,7 @@ const COLS = {
 };
 const PROFIL = 'pengaturan/profil.json', AKUN = 'pengaturan/akun.json', MIGRASI = 'pengaturan/migrasi-v14.json';
 const DOCS = { kas: 'finance/dompet.json' };
+const DOCS_ZONA = { kas: 'cf' };
 const DIRS = new Set(Object.values(COLS).map(c => c.dir));
 const FILES = new Set([PROFIL, AKUN, MIGRASI, ...Object.values(DOCS)]);
 const safeId = id => String(id || 'tanpa-nomor').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 120);
@@ -340,10 +341,11 @@ async function kirimAntrean() {
 }
 function panelAntrean() {
   const L = ANTRE; if (!L.length) return segarkan(true);
-  const nm = q => { const d = q.out || (q.lama || {}); return (d.nama || d.no || q.id || '').toString(); };
+  const LBL = { events: 'event', paket: 'paket', klien: 'klien', penawaran: 'penawaran', promo: 'promo', bahan: 'bahan', menu: 'menu', closing: 'closing', setkemasan: 'set kemasan', peralatan: 'peralatan', persiapan: 'persiapan bahan', kas: 'catatan kas', hargajual: 'harga jual', invoices: 'invoice', 'doc:kas': 'dompet Kas' };
+  const nm = q => { const d = q.out || (q.lama || {}); return (d.nama || d.no || d.ket || q.id || '').toString(); };
   const g = layar(`<h1>Antrean ubahan</h1>
     <p class="lead">Ubahan yang dibuat di browser ini tetapi belum tersimpan di OneDrive.</p>
-    <div class="mzw-q">${L.map((q, i) => `<div class="mzw-qi${q.st === 'gagal' ? ' bad' : ''}"><div><b>${esc(q.op === 'del' ? 'Hapus' : q.isNew ? 'Tambah' : 'Ubah')} ${esc(q.col)} – ${esc(nm(q))}</b><span>${q.st === 'gagal' ? esc(q.alasan || 'Perlu dicek') : 'Menunggu internet'} · ${esc(new Date(q.waktu).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span></div>${q.st === 'gagal' ? `<button class="btn sm" data-q="${i}">Buang</button>` : ''}</div>`).join('')}</div>
+    <div class="mzw-q">${L.map((q, i) => `<div class="mzw-qi${q.st === 'gagal' ? ' bad' : ''}"><div><b>${esc(q.op === 'del' ? 'Hapus' : q.isNew ? 'Tambah' : 'Ubah')} ${esc(LBL[q.col] || q.col)} – ${esc(nm(q))}</b><span>${q.st === 'gagal' ? esc(q.alasan || 'Perlu dicek') : 'Menunggu internet'} · ${esc(new Date(q.waktu).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span></div>${q.st === 'gagal' ? `<button class="btn sm" data-q="${i}">Buang</button>` : ''}</div>`).join('')}</div>
     <p class="hint">“Perlu dicek”: data sudah diubah di perangkat lain lebih dulu, jadi ubahan ini tidak dikirim (data lain tidak tertimpa). Buka datanya lagi, ulangi perubahan bila masih perlu, lalu tekan Buang.</p>
     <div class="row"><button class="btn pri" data-q="kirim">Kirim sekarang</button><button class="btn" data-q="tutup">Tutup</button></div>`);
   g.onclick = async e => {
@@ -357,8 +359,16 @@ function panelAntrean() {
 async function simpanWeb(col, rec, opts = {}) {
   if (!COLS[col]) throw new Error('Koleksi tidak dikenal: ' + col);
   if (!bolehTulis(col) || (opts && opts.actor)) return DITOLAK;
-  const id = keyOf(col, rec), rel = relRec(col, id);
-  const antre = () => { const out = { ...rec, ...jejak({ _rev: opts.isNew ? 0 : (opts.expectRev || 0) }) }; keAntrean({ op: 'save', col, id, rel, out, isNew: !!opts.isNew, expectRev: opts.isNew ? 0 : (opts.expectRev || 0) }); toast('Tanpa internet: ubahan disimpan di antrean browser dan dikirim otomatis saat online.'); return { ok: true, rec: out, antre: true }; };
+  return tulisRel(col, relRec(col, keyOf(col, rec)), rec, opts);
+}
+async function simpanDoc(name, d, expectRev) { // dokumen tunggal (mis. finance/dompet.json – dompet & saldo awal Kas)
+  if (!DOCS[name]) throw new Error('Dokumen tidak dikenal');
+  const z = DOCS_ZONA[name];
+  if (!(SESI && ZONA_WEB.has(z) && (PERAN[SESI.peran] || []).includes(z))) return DITOLAK;
+  return tulisRel('doc:' + name, DOCS[name], d, { expectRev: expectRev || 0, doc: true });
+}
+async function tulisRel(col, rel, rec, opts) {
+  const antre = () => { const out = { ...rec, ...jejak({ _rev: opts.isNew ? 0 : (opts.expectRev || 0) }) }; keAntrean({ op: 'save', col, id: rel, rel, out, isNew: !!opts.isNew, expectRev: opts.isNew ? 0 : (opts.expectRev || 0) }); toast('Tanpa internet: ubahan disimpan di antrean browser dan dikirim otomatis saat online.'); return { ok: true, rec: out, antre: true }; };
   if (menunggu().length || !navigator.onLine) return antre(); // urutan dijaga: ubahan baru menunggu ubahan sebelumnya
   try {
     const cur = await gBacaRel(rel);
@@ -454,8 +464,8 @@ const api = {
   getProfil: async () => { await SIAP; if (!SESI) return { data: null, rev: 0 }; const d = baca(PROFIL); return d && !d._rusak ? { data: d, rev: d._rev || 0 } : { data: null, rev: 0 }; },
   setProfil: async () => DITOLAK,
   importV1: async () => DITOLAK,
-  getDoc: async name => { await SIAP; if (!DOCS[name]) throw new Error('Dokumen tidak dikenal'); if (!SESI) return { data: null, rev: 0 }; const d = baca(DOCS[name]); return d && !d._rusak ? { data: d, rev: d._rev || 0 } : { data: null, rev: 0 }; },
-  setDoc: async () => DITOLAK,
+  getDoc: async name => { await SIAP; if (!DOCS[name]) throw new Error('Dokumen tidak dikenal'); if (!SESI) return { data: null, rev: 0 }; const d = DOCS[name] in LOKAL ? LOKAL[DOCS[name]] : baca(DOCS[name]); return d && !d._rusak ? { data: d, rev: d._rev || 0 } : { data: null, rev: 0 }; },
+  setDoc: async (name, d, expectRev) => { await SIAP; return simpanDoc(name, d, expectRev); },
   pickGopay: async () => pickGopayWeb(),
   savePdf: async (html, name) => cetak(html, name),
   saveRingkasan: async () => false,
