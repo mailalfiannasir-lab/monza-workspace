@@ -1,2 +1,5 @@
-# monza-workspace
-Monza Workspace versi website (tampilan saja; data tetap di OneDrive pemilik).
+# Monza Workspace – versi website
+
+Tampilan Monza Coffee Workspace untuk browser (laptop & HP). Data **tidak** disimpan di repository ini: website membaca folder data Monza di OneDrive lewat login Microsoft.
+
+Dibangun dari kode sumber Monza Coffee Workspace 18.1.0 (folder `app/` + `web/`) dengan `web/build.py`.

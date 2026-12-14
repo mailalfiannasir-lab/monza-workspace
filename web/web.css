@@ -1,0 +1,47 @@
+/* Monza Workspace – versi website: tambahan tampilan di atas index.html desktop (layar masuk Microsoft, pita status, tampilan HP) */
+#mzw{position:fixed;inset:0;z-index:1000;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}
+.mzw-card{width:min(440px,100%);background:var(--card);border:1px solid var(--line);border-radius:22px;padding:28px 26px;display:grid;gap:12px;box-shadow:0 18px 50px rgba(43,26,20,.08)}
+.mzw-logo{height:40px;width:auto}
+.mzw-tag{font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+.mzw-card h1{font-size:26px;margin:6px 0 0}
+.mzw-card .lead{margin:0}
+.mzw-btn{min-height:48px;font-size:16px;justify-content:center}
+.mzw-err{padding:10px 14px;border-radius:12px;background:var(--badbg,#fbe9e6);color:var(--bad,#a51818);font-weight:600;font-size:14px}
+.mzw-prog{height:8px;border-radius:8px;background:var(--track);overflow:hidden}
+.mzw-prog i{display:block;height:100%;width:3%;background:var(--red);border-radius:8px;transition:width .2s ease}
+.mzw-foot{margin-top:6px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--mute)}
+#mzwBar{position:fixed;right:14px;bottom:14px;z-index:900;padding:7px 12px;border-radius:999px;background:var(--ink);color:var(--cream);font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(43,26,20,.18);user-select:none}
+#mzwBar b{color:#fff}
+#mzwBar span{margin-left:4px;font-size:14px}
+#mzwBar.off{background:#8a5a00}
+#mzwMenu,#mzwTirai{display:none}
+
+/* ---------- HP & layar sempit ---------- */
+@media (max-width:900px){
+  html,body{height:auto;overflow:visible}
+  body{display:block;font-size:15px}
+  .main{height:auto;min-height:100vh;overflow:visible;padding-top:56px}
+  .sb{position:fixed;inset:0 auto 0 0;width:min(300px,86vw);z-index:950;transform:translateX(-102%);transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.18)}
+  body.mzw-laci .sb{transform:none}
+  #mzwTirai{display:block;position:fixed;inset:0;z-index:940;background:rgba(43,26,20,.35);opacity:0;pointer-events:none;transition:opacity .2s ease}
+  body.mzw-laci #mzwTirai{opacity:1;pointer-events:auto}
+  #mzwMenu{display:flex;align-items:center;justify-content:center;position:fixed;top:8px;left:8px;z-index:930;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+  #mzwMenu svg{width:22px;height:22px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round}
+  body:not(.masuk) #mzwMenu{display:none}
+  .main::before{content:"";position:fixed;top:0;left:0;right:0;height:60px;background:linear-gradient(var(--bg) 70%,transparent);z-index:920;pointer-events:none}
+  .bar{padding:10px 14px 0 60px;flex-wrap:wrap}
+  .alert{margin:10px 12px 0}
+  #view{padding:10px 12px 72px}
+  h1{font-size:24px}
+  .g2,.g3,.g4,.split{grid-template-columns:minmax(0,1fr)!important}
+  .card{padding:14px}
+  .tile{padding:16px}
+  .tile .val.xl{font-size:32px}
+  .quick{grid-template-columns:minmax(0,1fr)}
+  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+  .sticky{position:static}
+  input,select,textarea{font-size:16px}
+  .inv-frame{height:calc(100vh - 110px)!important;min-height:520px}
+  #mzwBar{right:10px;bottom:10px}
+  #toast{left:12px;right:12px;bottom:56px}
+}
