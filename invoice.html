@@ -520,7 +520,7 @@ if(cl&&cl.use){
 }
 
 /* V14: peran selain Commerce & Finance / Admin hanya melihat invoice */
-(async()=>{try{const st=await window.monza.authStatus(),z=st&&st.sesi;if(z&&(z.peran==='admin'||z.peran==='commerce'))return;
+(async()=>{try{const st=await window.monza.authStatus(),z=st&&st.sesi,L=window.parent!==window&&window.parent.MONZA_LIHAT,lihat=L===true||(typeof L==='function'&&!!L('cf'));if(z&&(z.peran==='admin'||z.peran==='commerce')&&!lihat)return;
   document.body.classList.add('ro');const st2=document.createElement('style');st2.textContent='body.ro #frm button,body.ro #hl [data-rm],body.ro #qrIn{display:none!important}body.ro #frm input,body.ro #frm select,body.ro #frm textarea{background:#FBF3E6}';document.head.appendChild(st2);
   const kunci=()=>document.querySelectorAll('#frm input,#frm select,#frm textarea').forEach(el=>{el.disabled=true});kunci();new MutationObserver(kunci).observe($('#frm'),{childList:true,subtree:true});
   $('#frm').addEventListener('submit',e=>{e.preventDefault();e.stopImmediatePropagation()},true);

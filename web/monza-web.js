@@ -1,4 +1,4 @@
-// Monza Workspace – versi website (tahap W1: lihat saja)
+// Monza Workspace – versi website (tahap W2: Operation bisa disimpan; bagian lain lihat saja)
 // Pengganti "pintu" window.monza milik aplikasi desktop (preload.js + main.js) untuk browser.
 // Layar (app/*.html, app.js) dipakai apa adanya; yang berbeda hanya asal data:
 //   desktop  → folder OneDrive di laptop (Electron)
@@ -7,21 +7,24 @@
 // setiap pembaruan hanya mengambil berkas yang berubah (Graph delta).
 'use strict';
 (() => {
-const VERSI_WEB = 'W1 (lihat saja)';
+const VERSI_WEB = 'W2';
 const CLIENT_ID = '66b0fb81-0a13-4e69-87b8-b8c94c04b9b9'; // aplikasi Microsoft "Monza Workspace iPhone" (alamat balik …/monza-workspace/ ditambah 14 Des 2026)
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const SCOPE = 'Files.ReadWrite offline_access';
 const G = 'https://graph.microsoft.com/v1.0';
 const FOLDER_DEF = '2. Areas/Bussiness/Monza Coffee/Monza Coffee App/Monza Coffe Workspace App/Data Aplikasi';
-window.MONZA_LIHAT = true; // W1: semua menu hanya dilihat (app.js boleh())
+// Bagian (zona) yang sudah boleh disimpan dari website. W2: Operation. Bagian lain tetap lihat saja (app.js boleh()).
+const ZONA_WEB = new Set(['op']);
+window.MONZA_LIHAT = z => !ZONA_WEB.has(z);
+const PERAN = { admin: ['cf', 'op', 'adm'], commerce: ['cf'], operation: ['op'] };
 
 // ---------- Aturan data (salinan main.js) ----------
 const COLS = {
-  events: { dir: 'commerce/events' }, paket: { dir: 'commerce/paket' }, klien: { dir: 'commerce/klien' },
-  penawaran: { dir: 'commerce/penawaran' }, promo: { dir: 'commerce/promo' },
-  bahan: { dir: 'operation/bahan' }, menu: { dir: 'operation/menu' }, closing: { dir: 'operation/closing' },
-  setkemasan: { dir: 'operation/setkemasan' }, peralatan: { dir: 'operation/peralatan' }, persiapan: { dir: 'operation/persiapan' },
-  kas: { dir: 'finance/kas' }, hargajual: { dir: 'finance/hargajual' }, invoices: { dir: 'finance/invoices', key: r => r.no }
+  events: { dir: 'commerce/events', zona: 'cf' }, paket: { dir: 'commerce/paket', zona: 'cf' }, klien: { dir: 'commerce/klien', zona: 'cf' },
+  penawaran: { dir: 'commerce/penawaran', zona: 'cf' }, promo: { dir: 'commerce/promo', zona: 'cf' },
+  bahan: { dir: 'operation/bahan', zona: 'op' }, menu: { dir: 'operation/menu', zona: 'op' }, closing: { dir: 'operation/closing', zona: 'op' },
+  setkemasan: { dir: 'operation/setkemasan', zona: 'op' }, peralatan: { dir: 'operation/peralatan', zona: 'op' }, persiapan: { dir: 'operation/persiapan', zona: 'op' },
+  kas: { dir: 'finance/kas', zona: 'cf' }, hargajual: { dir: 'finance/hargajual', zona: 'cf' }, invoices: { dir: 'finance/invoices', key: r => r.no, zona: 'cf' }
 };
 const PROFIL = 'pengaturan/profil.json', AKUN = 'pengaturan/akun.json', MIGRASI = 'pengaturan/migrasi-v14.json';
 const DOCS = { kas: 'finance/dompet.json' };
@@ -29,7 +32,7 @@ const DIRS = new Set(Object.values(COLS).map(c => c.dir));
 const FILES = new Set([PROFIL, AKUN, MIGRASI, ...Object.values(DOCS)]);
 const safeId = id => String(id || 'tanpa-nomor').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 120);
 const keyOf = (col, r) => safeId(COLS[col].key ? COLS[col].key(r) : r.id);
-const DITOLAK = { ok: false, code: 'denied', msg: 'Website masih tahap lihat saja. Simpan lewat aplikasi laptop atau iPhone.' };
+const DITOLAK = { ok: false, code: 'denied', msg: 'Bagian ini belum bisa diubah dari website. Simpan lewat aplikasi laptop atau iPhone.' };
 const HP = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent);
 const DEVICE = 'Website' + (HP ? ' (HP)' : '');
 
@@ -195,17 +198,22 @@ const progres = (a, b, n) => {
 
 // Pita status kecil (waktu data & tanpa internet)
 function statusBar() {
-  let b = $('#mzwBar'); if (!b) { b = document.createElement('div'); b.id = 'mzwBar'; document.body.appendChild(b); b.onclick = () => segarkan(true); }
+  let b = $('#mzwBar'); if (!b) { b = document.createElement('div'); b.id = 'mzwBar'; document.body.appendChild(b); }
   const t = S && S.waktu ? new Date(S.waktu) : null;
   const jam = t ? t.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
-  b.className = ONLINE ? '' : 'off';
-  b.innerHTML = `<b>Lihat saja</b> · ${ONLINE ? 'Data ' + esc(jam) : 'Tanpa internet – data ' + esc(jam)} <span title="Ambil data terbaru">↻</span>`;
+  const nt = menunggu().length, ng = perluCek().length;
+  b.className = ng ? 'bad' : ONLINE ? '' : 'off';
+  b.innerHTML = ng ? `<b>${ng} perlu dicek</b>${nt ? ' · ' + nt + ' menunggu' : ''} <span>›</span>`
+    : nt ? `<b>${nt} ubahan menunggu internet</b> <span>›</span>`
+    : `${ONLINE ? 'Data ' + esc(jam) : 'Tanpa internet – data ' + esc(jam)} <span title="Ambil data terbaru">↻</span>`;
+  b.onclick = () => (nt || ng) ? panelAntrean() : segarkan(true);
 }
 
 // ---------- Mulai ----------
 const SIAP = (async () => {
   const salah = await msBalik();
   S = (await IDB.get('S')) || null;
+  { const q = await IDB.get('Q'); if (q && Array.isArray(q.ANTRE)) { ANTRE = q.ANTRE; lokalUlang(); } }
   if (S && S.folder !== CFG.folder) S = null;
   if (S) buatIdx();
   let at = null; try { at = await token(); } catch (e) { at = null; }
@@ -234,6 +242,7 @@ const CBS = [];
 async function segarkan(tampil) {
   try {
     const ubah = await sinkron();
+    if (menunggu().length) await kirimAntrean();
     if (ubah) CBS.forEach(cb => { try { cb(); } catch (e) { /* abaikan */ } });
     if (tampil) toast(ubah ? 'Data diperbarui dari OneDrive.' : 'Data sudah terbaru.');
   } catch (e) {
@@ -244,7 +253,7 @@ async function segarkan(tampil) {
 function toast(t) { const el = $('#toast'); if (!el) return; el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600); }
 setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - LAST > 55000) segarkan(false); }, 15000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - LAST > 15000) segarkan(false); });
-window.addEventListener('online', () => segarkan(false));
+window.addEventListener('online', () => { ONLINE = true; segarkan(false); });
 window.addEventListener('offline', () => { ONLINE = false; statusBar(); });
 
 // ---------- Akun & kata sandi (hash scrypt yang sama dengan laptop & iPhone) ----------
@@ -253,6 +262,166 @@ const akunPublik = a => ({ id: a.id, nama: a.nama, peran: a.peran, adaSandi: !!a
 const hex = a => Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
 let SESI = SS.get(K_SESI, null);
 const hitung = dir => { let n = 0; if (IDX) for (const k of IDX.keys()) if (k.startsWith(dir + '/') && k.lastIndexOf('/') === dir.length) n++; return n; };
+
+
+// ---------- W2: simpan ke OneDrive (aturan sama dengan main.js laptop) ----------
+// Setiap simpan membaca berkas terbaru di OneDrive, mengecek nomor revisi (_rev), lalu menulis dengan pengaman versi berkas
+// (If-Match) sehingga tidak pernah menimpa ubahan perangkat lain. Tanpa internet: ubahan masuk antrean di browser,
+// dikirim saat online dengan pengecekan yang sama; yang bentrok ditahan di "Perlu dicek".
+const relRec = (col, id) => COLS[col].dir + '/' + id + '.json';
+const bolehTulis = col => { const z = COLS[col].zona; return !!(SESI && ZONA_WEB.has(z) && (PERAN[SESI.peran] || []).includes(z)); };
+const jejak = cur => ({ _rev: ((cur && cur._rev) || 0) + 1, _upd: new Date().toISOString(), _dev: DEVICE, _by: SESI ? SESI.nama : '', _peran: SESI ? SESI.peran : '' });
+const gErr = r => { const e = new Error('OneDrive menolak (' + r.status + ').'); e.status = r.status; if (r.status === 401 || r.status === 403) e.izin = true; return e; };
+const putus = e => e instanceof TypeError || (e && e.name === 'TypeError');
+async function gBacaRel(rel) { // → { id, etag, data } | null
+  const r = await gFetch(pathUrl(CFG.folder + '/' + rel) + '?$select=id,name,eTag,cTag', { cache: 'no-store' });
+  if (r.status === 404) return null; if (!r.ok) throw gErr(r);
+  const m = await r.json();
+  const c = await gFetch(G + '/me/drive/items/' + m.id + '/content', { cache: 'no-store' });
+  if (c.status === 404) return null; if (!c.ok) throw gErr(c);
+  try { return { id: m.id, etag: m.eTag, data: JSON.parse(await c.text()) }; } catch (e) { return { id: m.id, etag: m.eTag, data: null, rusak: true }; }
+}
+async function gTulis(rel, obj, etag) { // → driveItem | 'konflik'
+  const h = { 'Content-Type': 'application/json' }; if (etag) h['If-Match'] = etag;
+  const r = await gFetch(pathUrl(CFG.folder + '/' + rel) + ':/content' + (etag ? '' : '?@microsoft.graph.conflictBehavior=fail'), { method: 'PUT', headers: h, body: JSON.stringify(obj, null, 2) });
+  if (r.status === 409 || r.status === 412) return 'konflik';
+  if (!r.ok) throw gErr(r);
+  return r.json();
+}
+async function gHapus(id, etag) {
+  const r = await gFetch(G + '/me/drive/items/' + id, { method: 'DELETE', headers: etag ? { 'If-Match': etag } : {} });
+  if (r.status === 412) return 'konflik'; if (r.ok || r.status === 404) return 'ok'; throw gErr(r);
+}
+let simpanT = 0; const simpanS = () => { clearTimeout(simpanT); simpanT = setTimeout(() => IDB.set('S', S), 400); };
+function cacheTulis(rel, item, data) {
+  if (item) { S.items[item.id] = { n: item.name, p: item.parentReference && item.parentReference.id, f: false, e: item.cTag || item.eTag || '' }; S.data[item.id] = data; IDX.set(rel, item.id); }
+  simpanS();
+}
+function cacheHapus(rel) { const id = IDX.get(rel); if (id) { delete S.items[id]; delete S.data[id]; IDX.delete(rel); } simpanS(); }
+
+// Antrean (tanpa internet) – disimpan di browser
+let ANTRE = [], LOKAL = {}; // LOKAL: rel → data (null = dihapus) yang belum terkirim, ditampilkan di atas data OneDrive
+const simpanQ = () => IDB.set('Q', { ANTRE, LOKAL });
+const menunggu = () => ANTRE.filter(q => q.st === 'tunggu');
+const perluCek = () => ANTRE.filter(q => q.st === 'gagal');
+function keAntrean(q) {
+  q.qid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); q.st = 'tunggu'; q.waktu = new Date().toISOString(); q.oleh = SESI ? { ...SESI } : null;
+  ANTRE.push(q); LOKAL[q.rel] = q.op === 'del' ? null : q.out; simpanQ(); statusBar();
+}
+function lokalUlang() { LOKAL = {}; for (const q of ANTRE) if (q.st === 'tunggu') LOKAL[q.rel] = q.op === 'del' ? null : q.out; }
+let KIRIM_P = null;
+async function kirimAntrean() {
+  if (KIRIM_P || !menunggu().length) return KIRIM_P;
+  KIRIM_P = (async () => {
+    let ok = 0, gagal = 0;
+    for (const q of ANTRE) {
+      if (q.st !== 'tunggu') continue;
+      try {
+        const cur = await gBacaRel(q.rel);
+        if (cur && cur.rusak) break; // sedang disinkronkan: coba lagi nanti
+        if (q.op === 'save') {
+          const curRev = cur ? (cur.data._rev || 0) : 0;
+          if (q.isNew ? !!cur : curRev !== (q.expectRev || 0)) { q.st = 'gagal'; q.alasan = q.isNew ? 'Kode yang sama sudah dipakai perangkat lain.' : 'Data ini sudah diubah di perangkat lain' + (cur && cur.data._dev ? ' (' + cur.data._dev + ')' : '') + ' sebelum ubahan ini terkirim.'; gagal++; continue; }
+          const w = await gTulis(q.rel, q.out, cur && cur.etag);
+          if (w === 'konflik') { q.st = 'gagal'; q.alasan = 'Data ini baru saja diubah di perangkat lain.'; gagal++; continue; }
+          cacheTulis(q.rel, w, q.out);
+        } else {
+          if (cur && q.expectRev != null && (cur.data._rev || 0) !== q.expectRev) { q.st = 'gagal'; q.alasan = 'Data ini sudah diubah di perangkat lain sebelum hapus terkirim.'; gagal++; continue; }
+          if (cur) { const h = await gHapus(cur.id, cur.etag); if (h === 'konflik') { q.st = 'gagal'; q.alasan = 'Data ini baru saja diubah di perangkat lain.'; gagal++; continue; } }
+          cacheHapus(q.rel);
+        }
+        q.st = 'terkirim'; ok++;
+      } catch (e) { if (e.auth || putus(e)) break; q.st = 'gagal'; q.alasan = e.message; gagal++; }
+    }
+    ANTRE = ANTRE.filter(q => q.st !== 'terkirim'); lokalUlang(); await simpanQ(); statusBar();
+    if (ok || gagal) { CBS.forEach(cb => { try { cb(); } catch (e) { /* abaikan */ } }); toast(ok && !gagal ? ok + ' ubahan dari antrean sudah tersimpan di OneDrive.' : gagal + ' ubahan perlu dicek (sudah diubah di perangkat lain). Tekan pita di kanan atas/bawah.'); }
+  })().finally(() => { KIRIM_P = null; });
+  return KIRIM_P;
+}
+function panelAntrean() {
+  const L = ANTRE; if (!L.length) return segarkan(true);
+  const nm = q => { const d = q.out || (q.lama || {}); return (d.nama || d.no || q.id || '').toString(); };
+  const g = layar(`<h1>Antrean ubahan</h1>
+    <p class="lead">Ubahan yang dibuat di browser ini tetapi belum tersimpan di OneDrive.</p>
+    <div class="mzw-q">${L.map((q, i) => `<div class="mzw-qi${q.st === 'gagal' ? ' bad' : ''}"><div><b>${esc(q.op === 'del' ? 'Hapus' : q.isNew ? 'Tambah' : 'Ubah')} ${esc(q.col)} – ${esc(nm(q))}</b><span>${q.st === 'gagal' ? esc(q.alasan || 'Perlu dicek') : 'Menunggu internet'} · ${esc(new Date(q.waktu).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span></div>${q.st === 'gagal' ? `<button class="btn sm" data-q="${i}">Buang</button>` : ''}</div>`).join('')}</div>
+    <p class="hint">“Perlu dicek”: data sudah diubah di perangkat lain lebih dulu, jadi ubahan ini tidak dikirim (data lain tidak tertimpa). Buka datanya lagi, ulangi perubahan bila masih perlu, lalu tekan Buang.</p>
+    <div class="row"><button class="btn pri" data-q="kirim">Kirim sekarang</button><button class="btn" data-q="tutup">Tutup</button></div>`);
+  g.onclick = async e => {
+    const b = e.target.closest('[data-q]'); if (!b) return;
+    if (b.dataset.q === 'tutup') return tutupLayar();
+    if (b.dataset.q === 'kirim') { tutupLayar(); await kirimAntrean(); return; }
+    ANTRE.splice(+b.dataset.q, 1); lokalUlang(); await simpanQ(); statusBar(); CBS.forEach(cb => { try { cb(); } catch (x) { /* abaikan */ } }); panelAntrean();
+  };
+}
+
+async function simpanWeb(col, rec, opts = {}) {
+  if (!COLS[col]) throw new Error('Koleksi tidak dikenal: ' + col);
+  if (!bolehTulis(col) || (opts && opts.actor)) return DITOLAK;
+  const id = keyOf(col, rec), rel = relRec(col, id);
+  const antre = () => { const out = { ...rec, ...jejak({ _rev: opts.isNew ? 0 : (opts.expectRev || 0) }) }; keAntrean({ op: 'save', col, id, rel, out, isNew: !!opts.isNew, expectRev: opts.isNew ? 0 : (opts.expectRev || 0) }); toast('Tanpa internet: ubahan disimpan di antrean browser dan dikirim otomatis saat online.'); return { ok: true, rec: out, antre: true }; };
+  if (menunggu().length || !navigator.onLine) return antre(); // urutan dijaga: ubahan baru menunggu ubahan sebelumnya
+  try {
+    const cur = await gBacaRel(rel);
+    if (cur && cur.rusak) return { ok: false, code: 'busy' };
+    if (cur) {
+      if (opts.isNew) return { ok: false, code: 'exists', current: cur.data };
+      if ((cur.data._rev || 0) !== (opts.expectRev || 0)) return { ok: false, code: 'conflict', current: cur.data };
+    }
+    const out = { ...rec, ...jejak(cur && cur.data) };
+    const w = await gTulis(rel, out, cur && cur.etag);
+    if (w === 'konflik') { const now = await gBacaRel(rel).catch(() => null); return { ok: false, code: opts.isNew ? 'exists' : 'conflict', current: now && now.data }; }
+    cacheTulis(rel, w, out);
+    return { ok: true, rec: out };
+  } catch (e) {
+    if (putus(e)) { ONLINE = false; return antre(); }
+    if (e.auth) { toast('Sesi Microsoft habis. Masuk lagi (pita di pojok) lalu simpan ulang.'); return { ok: false, code: 'error' }; }
+    toast(e.izin ? 'OneDrive menolak menyimpan (izin). Masuk ulang dengan Microsoft.' : e.message); return { ok: false, code: 'error' };
+  }
+}
+async function hapusWeb(col, id, expectRev) {
+  if (!COLS[col]) throw new Error('Koleksi tidak dikenal: ' + col);
+  if (!bolehTulis(col)) return DITOLAK;
+  const rel = relRec(col, safeId(id));
+  const antre = () => { keAntrean({ op: 'del', col, id, rel, expectRev, lama: (baca(rel) || null) }); toast('Tanpa internet: hapus disimpan di antrean browser dan dikirim saat online.'); return { ok: true, antre: true }; };
+  if (menunggu().length || !navigator.onLine) return antre();
+  try {
+    const cur = await gBacaRel(rel);
+    if (cur && expectRev != null && cur.data && (cur.data._rev || 0) !== expectRev) return { ok: false, code: 'conflict', current: cur.data };
+    if (cur) { const h = await gHapus(cur.id, cur.etag); if (h === 'konflik') return { ok: false, code: 'conflict' }; }
+    cacheHapus(rel); return { ok: true };
+  } catch (e) {
+    if (putus(e)) { ONLINE = false; return antre(); }
+    toast(e.message); return { ok: false, code: 'error' };
+  }
+}
+
+// Impor laporan GoPay (zip / CSV) di browser – hasil sama dengan laptop: [{ name, text }]
+function pilihFile(accept) { return new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = true; i.style.display = 'none'; document.body.appendChild(i); i.onchange = () => { res([...i.files]); i.remove(); }; i.addEventListener('cancel', () => { res([]); i.remove(); }); i.click(); }); }
+async function unzipCsv(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), out = [], dec = new TextDecoder('utf-8');
+  let e = buf.byteLength - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('File zip tidak terbaca');
+  const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true);
+  for (let i = 0; i < n; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), loff = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen)); p += 46 + nlen + xlen + clen;
+    if (!/\.csv$/i.test(name) || /(^|\/)__MACOSX\//.test(name)) continue;
+    const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true), data = u8.slice(start, start + csize);
+    let raw = null;
+    if (method === 0) raw = data;
+    else if (method === 8) raw = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    if (raw) out.push({ name: name.split('/').pop(), text: dec.decode(raw) });
+  }
+  return out;
+}
+async function pickGopayWeb() {
+  const fs = await pilihFile('.zip,.csv,application/zip,text/csv'); if (!fs.length) return null;
+  const out = [];
+  try { for (const f of fs) { if (/\.zip$/i.test(f.name)) out.push(...await unzipCsv(await f.arrayBuffer())); else out.push({ name: f.name, text: await f.text() }); } }
+  catch (e) { toast('File GoPay tidak terbaca: ' + e.message); return null; }
+  return out;
+}
 
 // ---------- window.monza versi browser ----------
 const api = {
@@ -271,17 +440,23 @@ const api = {
       if (keyOf(col, d) + '.json' !== n) conflicts.push({ col, file: rel, id: keyOf(col, d), upd: d._upd || null, dev: d._dev || null });
       else items.push(d);
     }
+    // ubahan yang masih di antrean browser (tanpa internet) ditampilkan di atas data OneDrive
+    for (const rel in LOKAL) {
+      if (!rel.startsWith(c.dir + '/')) continue;
+      const k = rel.slice(c.dir.length + 1, -5), i = items.findIndex(x => keyOf(col, x) === k);
+      if (LOKAL[rel] === null) { if (i >= 0) items.splice(i, 1); } else if (i >= 0) items[i] = LOKAL[rel]; else items.push(LOKAL[rel]);
+    }
     return { items, conflicts };
   },
-  save: async () => DITOLAK,
-  del: async () => DITOLAK,
+  save: async (col, rec, opts) => { await SIAP; return simpanWeb(col, rec, opts || {}); },
+  del: async (col, id, expectRev) => { await SIAP; return hapusWeb(col, id, expectRev); },
   resolve: async () => DITOLAK,
   getProfil: async () => { await SIAP; if (!SESI) return { data: null, rev: 0 }; const d = baca(PROFIL); return d && !d._rusak ? { data: d, rev: d._rev || 0 } : { data: null, rev: 0 }; },
   setProfil: async () => DITOLAK,
   importV1: async () => DITOLAK,
   getDoc: async name => { await SIAP; if (!DOCS[name]) throw new Error('Dokumen tidak dikenal'); if (!SESI) return { data: null, rev: 0 }; const d = baca(DOCS[name]); return d && !d._rusak ? { data: d, rev: d._rev || 0 } : { data: null, rev: 0 }; },
   setDoc: async () => DITOLAK,
-  pickGopay: async () => { toast('Impor laporan GoPay dari website menyusul (tahap W4).'); return null; },
+  pickGopay: async () => pickGopayWeb(),
   savePdf: async (html, name) => cetak(html, name),
   saveRingkasan: async () => false,
   openRingkasan: async () => false,
@@ -355,8 +530,23 @@ document.addEventListener('DOMContentLoaded', () => {
   b.onclick = () => atur(!document.body.classList.contains('mzw-laci'));
   tirai.onclick = () => atur(false);
   window.addEventListener('hashchange', () => atur(false));
+  // Tabel lebar dibungkus agar bisa digeser di dalam kotaknya sendiri (bukan seluruh halaman)
+  const label = () => document.querySelectorAll('#view table.bya').forEach(t => { const h = [...t.querySelectorAll('thead th')].map(x => x.textContent.trim()); t.querySelectorAll('tbody tr').forEach(r => [...r.children].forEach((c, i) => { if (h[i] && !c.dataset.l) c.dataset.l = h[i]; })); });
+  const bungkus = () => { label(); document.querySelectorAll('#view table').forEach(t => { const pa = t.parentElement; if (!pa || pa.classList.contains('mzw-tw')) return; const w = document.createElement('div'); w.className = 'mzw-tw'; pa.insertBefore(w, t); w.appendChild(t); }); };
+  // Layar sempit: saat form tambah/ubah dibuka (form tampil di atas daftar), gulir ke atas agar form langsung terlihat
+  let ruteLalu = location.hash;
+  const keForm = () => {
+    if (location.hash === ruteLalu) return; ruteLalu = location.hash;
+    if (innerWidth > 1180) return;
+    const f = [...document.querySelectorAll('.split')].some(x => x.firstElementChild && x.firstElementChild.querySelector('.lv-bar') && x.querySelector(':scope>.sticky input:not([type=search]),:scope>.sticky select,:scope>.sticky textarea'));
+    if (f) { const m = document.querySelector('.main'); if (m) m.scrollTo({ top: 0, behavior: 'smooth' }); }
+  };
+  const vw = document.getElementById('view');
+  if (vw) new MutationObserver(() => { bungkus(); keForm(); }).observe(vw, { childList: true, subtree: true });
   // Tahap lihat saja: semua halaman (termasuk Beranda & Pengaturan) memakai mode "hanya lihat" milik app.js
   const v = document.getElementById('view');
-  if (v && window.MONZA_LIHAT) new MutationObserver(() => { if (!v.classList.contains('ro')) { v.classList.add('ro'); v.appendChild(document.createComment('lihat')); } }).observe(v, { attributes: true, attributeFilter: ['class'], childList: true });
+  // Beranda, Alur & Pengaturan (Admin) belum bisa menyimpan dari website: paksa mode hanya-lihat; bagian Commerce/Finance/Operation diatur app.js per zona
+  const paksaLihat = () => !/^#\/(commerce|finance|operation)\//.test(location.hash);
+  if (v) new MutationObserver(() => { if (paksaLihat() && !v.classList.contains('ro')) { v.classList.add('ro'); v.appendChild(document.createComment('lihat')); } }).observe(v, { attributes: true, attributeFilter: ['class'], childList: true });
 });
 })();

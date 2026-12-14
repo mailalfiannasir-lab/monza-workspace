@@ -42,7 +42,8 @@ const PERAN_ZONA = { admin: ['cf', 'op', 'adm'], commerce: ['cf'], operation: ['
 const PERAN_NAMA = { admin: 'Admin (semua menu)', commerce: 'Commerce & Finance', operation: 'Operation' };
 const ZONA_NAMA = { cf: 'Commerce & Finance', op: 'Operation', adm: 'Pengaturan' };
 let SESI = null, MIG = null;
-const boleh = zona => !window.MONZA_LIHAT && !!(SESI && (PERAN_ZONA[SESI.peran] || []).includes(zona)); // website tahap lihat-saja: semua menu hanya dilihat
+const webLihat = zona => { const L = window.MONZA_LIHAT; return L === true || (typeof L === 'function' && !!L(zona)); }; // website: bagian yang belum boleh diubah dari browser (tahap W1–W5); desktop: tidak ada
+const boleh = zona => !webLihat(zona) && !!(SESI && (PERAN_ZONA[SESI.peran] || []).includes(zona));
 const bolehCol = col => boleh(ZONA[col]);
 const isAdmin = () => !!(SESI && SESI.peran === 'admin');
 const zonaRute = k => /^commerce\/|^finance\//.test(k) ? 'cf' : /^operation\//.test(k) ? 'op' : null;
@@ -436,7 +437,8 @@ function renderSide() {
 }
 function renderAlerts(extra = '') {
   let h = '';
-  if (RO_Z) h += `<div class="alert ro-b"><span><b>Hanya lihat.</b> Bagian ${ZONA_NAMA[RO_Z]} diubah oleh ${RO_Z === 'cf' ? 'Commerce &amp; Finance (Najmul)' : 'Operation (Alfian)'} atau Admin. Anda masuk sebagai ${esc(SESI ? SESI.nama : '')} – ${esc(SESI ? PERAN_NAMA[SESI.peran] : '')}.</span></div>`;
+  if (RO_Z && webLihat(RO_Z) && SESI && (PERAN_ZONA[SESI.peran] || []).includes(RO_Z)) h += `<div class="alert ro-b"><span><b>Hanya lihat di website.</b> Bagian ${ZONA_NAMA[RO_Z]} belum bisa diubah dari website (menyusul di tahap berikutnya). Untuk sementara ubah lewat aplikasi laptop atau Monza Workspace iPhone.</span></div>`;
+  else if (RO_Z) h += `<div class="alert ro-b"><span><b>Hanya lihat.</b> Bagian ${ZONA_NAMA[RO_Z]} diubah oleh ${RO_Z === 'cf' ? 'Commerce &amp; Finance (Najmul)' : 'Operation (Alfian)'} atau Admin. Anda masuk sebagai ${esc(SESI ? SESI.nama : '')} – ${esc(SESI ? PERAN_NAMA[SESI.peran] : '')}.</span></div>`;
   if (JEJAK.length && isAdmin()) h += `<div class="alert bad"><span><b>Peringatan jejak pengubah:</b> ${JEJAK.length} file terakhir disimpan oleh peran yang bukan pemilik bagiannya${JEJAK.some(j => j.tanpa) ? ' atau tanpa login (kemungkinan dari aplikasi V13 yang belum diganti)' : ''}. Mis. ${esc(JEJAK[0].ket)}.</span><a class="btn sm" href="#/pengaturan">Lihat di Pengaturan</a></div>`;
   if (PERM.length) h += `<div class="alert bad"><span>Aplikasi tidak diizinkan membuka folder data (${esc(PERM[0])}). Buka aplikasi dari folder Applications (bukan dari Terminal), atau izinkan akses di System Settings › Privacy &amp; Security › Files and Folders, lalu muat ulang (Cmd+R).</span></div>`;
   if (TUNGGU.length && isAdmin()) { const nm = [...new Set(TUNGGU.map(t => t.actor.nama))]; h += `<div class="alert"><span><b>Kiriman iPhone menunggu laptop ${esc(nm.join(' / '))}:</b> ${TUNGGU.length} file. Diterapkan otomatis saat laptop ${esc(nm.join(' / '))} dibuka – laptop Admin tidak ikut menerapkan agar data tidak bentrok.</span><a class="btn sm" href="#/masukan">Lihat</a></div>`; }

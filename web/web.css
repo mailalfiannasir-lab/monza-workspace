@@ -14,6 +14,11 @@
 #mzwBar b{color:#fff}
 #mzwBar span{margin-left:4px;font-size:14px}
 #mzwBar.off{background:#8a5a00}
+#mzwBar.bad{background:var(--red)}
+.mzw-q{display:grid;gap:8px;max-height:50vh;overflow:auto}
+.mzw-qi{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.mzw-qi>div{display:grid;gap:2px;min-width:0}.mzw-qi span{font-size:12.5px;color:var(--mute)}
+.mzw-qi.bad{background:var(--badbg,#fbe9e6);border-color:#f0c4bd}.mzw-qi.bad span{color:var(--bad,#a51818)}
 #mzwMenu,#mzwTirai{display:none}
 /* tidak berlaku di website */
 [data-g=folder],#view [data-a=bukaRingkas]{display:none!important}
@@ -41,11 +46,9 @@
   .tile{padding:16px}
   .tile .val.xl{font-size:32px}
   .quick{grid-template-columns:minmax(0,1fr)}
-  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
   .sticky{position:static}
   input,select,textarea{font-size:16px}
   .inv-frame{height:calc(100vh - 110px)!important;min-height:520px}
-  #mzwBar{right:10px;bottom:10px}
   #toast{left:12px;right:12px;bottom:56px}
 }
 
@@ -54,3 +57,61 @@
 #gate>.gate-card{margin:auto 0}
 #mzw{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 @media (max-width:900px){#gate{padding:16px}}
+
+/* ---------- Tampilan HP (W2: masukan pemilik 14 Des 2026) ---------- */
+/* Pilihan bergaya tombol (Paket / Per Cup, Modal aktual / resep, dst.): sembunyikan bulatan radio bawaan iPhone sepenuhnya */
+.seg input{-webkit-appearance:none;appearance:none;border:0!important;padding:0!important;min-height:0!important;width:1px!important;height:1px!important;background:none!important;box-shadow:none!important;clip-path:inset(50%);pointer-events:none}
+.seg label{margin:0}
+/* Tabel lebar: digeser di dalam kotaknya sendiri (dibungkus otomatis oleh monza-web.js) */
+.mzw-tw{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+.mzw-tw>table{min-width:100%}
+/* Isian tanggal & pilihan tidak boleh melebar keluar kolomnya (iPhone memberi lebar minimum sendiri) */
+input,select,textarea{max-width:100%}
+input[type=date],input[type=month],input[type=time]{-webkit-appearance:none;appearance:none;min-width:0;display:block;text-align:left}
+input[type=date]::-webkit-date-and-time-value,input[type=month]::-webkit-date-and-time-value{text-align:left;margin:0}
+/* Form tambah/ubah tampil di atas daftar saat layar tidak cukup untuk dua kolom */
+@media (max-width:1180px){
+  .split{display:flex;flex-direction:column}
+  .split>*{width:100%}
+  .split:has(>:first-child .lv-bar)>.sticky:has(input:not([type=search]),select,textarea){order:-1}
+}
+@media (max-width:900px){
+  .f3{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .f3>:last-child:nth-child(odd){grid-column:1/-1}
+  label{min-width:0}
+  .seg{max-width:100%}
+  .seg span{padding:10px 14px}
+  .row>.btn{flex:0 1 auto}
+  .bar .row,.bar>div:last-child{flex-wrap:wrap}
+  .tbl td,.tbl th{padding:9px 10px}
+  /* Baris isian berulang (resep, komposisi, tambahan, biaya, servis…): kolom pertama selebar layar, sisanya berbagi, tombol hapus di ujung */
+  .ln{display:flex!important;flex-wrap:wrap;align-items:flex-end}
+  .ln>label{flex:1 1 110px;min-width:0}
+  .ln>label:first-child{flex-basis:100%}
+  .ln>.btn.x,.ln>button:last-child{flex:0 0 42px;margin-left:auto}
+  .mzw-tw .tbl:not(.bya) td:first-child{min-width:9em}
+  .mzw-tw .tbl:not(.bya) td{min-width:5em}
+  /* Pita "Lihat saja" pindah ke atas kanan agar tidak menutupi isian */
+  #mzwBar{top:12px;bottom:auto;right:10px;z-index:935;padding:6px 10px;font-size:11.5px}
+  .lead{font-size:14px}
+}
+@media (max-width:480px){
+  .f3,.f2.f2s{grid-template-columns:minmax(0,1fr)!important}
+  .f3>:last-child:nth-child(odd){grid-column:auto}
+  h1{font-size:22px}
+}
+
+/* Tabel isian Belanja & biaya event (Closing): di HP tiap baris jadi kartu kecil */
+@media (max-width:600px){
+  .tbl.bya,.tbl.bya tbody,.tbl.bya tfoot{display:block;width:100%}
+  .tbl.bya colgroup,.tbl.bya thead{display:none}
+  .tbl.bya tbody tr{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:flex-end;padding:10px;border-bottom:1px solid var(--track)}
+  .tbl.bya tbody td{padding:0!important;border:0;flex:1 1 120px;min-width:0}
+  .tbl.bya tbody td:first-child{flex-basis:100%}
+  .tbl.bya tbody td:last-child{flex:0 0 40px}
+  .tbl.bya tbody td[data-l]::before{content:attr(data-l);display:block;font-size:11.5px;font-weight:700;color:var(--mute);margin:0 0 3px}
+  .tbl.bya tfoot tr{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px}
+  .tbl.bya tfoot tr[hidden]{display:none}
+  .tbl.bya tfoot td{border:0;padding:0!important;background:none}
+  .tbl.bya tfoot td:empty{display:none}
+}
