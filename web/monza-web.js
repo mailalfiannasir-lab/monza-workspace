@@ -1,4 +1,4 @@
-// Monza Workspace – versi website (tahap W5: Pengaturan & Admin bisa disimpan; W4.1: form Invoice rapi di HP; W4: cek closing, HPP, laporan; W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
+// Monza Workspace – versi website (tahap W6: peralihan – bisa dibuka tanpa internet, iPhone memakai website; W5: Pengaturan & Admin bisa disimpan; W4.1: form Invoice rapi di HP; W4: cek closing, HPP, laporan; W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
 // Pengganti "pintu" window.monza milik aplikasi desktop (preload.js + main.js) untuk browser.
 // Layar (app/*.html, app.js) dipakai apa adanya; yang berbeda hanya asal data:
 //   desktop  → folder OneDrive di laptop (Electron)
@@ -8,7 +8,7 @@
 'use strict';
 (() => {
 window.MONZA_WEB = true; // app.js: filter & sort ringkas untuk HP (W3.1)
-const VERSI_WEB = 'W5';
+const VERSI_WEB = 'W6';
 const CLIENT_ID = '66b0fb81-0a13-4e69-87b8-b8c94c04b9b9'; // aplikasi Microsoft "Monza Workspace iPhone" (alamat balik …/monza-workspace/ ditambah 14 Des 2026)
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const SCOPE = 'Files.ReadWrite offline_access';
@@ -613,6 +613,28 @@ function cetak(html, name) { // PDF: dialog cetak browser → "Simpan sebagai PD
   return true;
 }
 
+// ---------- W6: tampilan disimpan di perangkat (service worker) agar website terbuka tanpa internet ----------
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+// ---------- W6: kiriman lama dari Monza Workspace iPhone yang belum diterapkan laptop ----------
+// File Masukan-<id>.json langsung di folder "Masukan iPhone" (bukan di _diproses / _perlu_dicek) = belum diterapkan.
+function masukanSisa() {
+  if (!S || !S.items) return [];
+  const out = [];
+  for (const id in S.items) { const it = S.items[id]; if (it.f || !/^Masukan-.*\.json$/.test(it.n)) continue; const r = relOf(id); if (r && r.split('/').length === 2 && r.startsWith('Masukan iPhone/')) out.push(it.n); }
+  return out;
+}
+function masukanBanner() {
+  const v = document.getElementById('view'); if (!v || !SESI) return;
+  const ada = v.querySelector('.mzw-masukan'), beranda = /^#?\/?(beranda)?$/.test(location.hash.replace(/\?.*$/, ''));
+  const n = beranda ? masukanSisa().length : 0;
+  if (!n) { if (ada) ada.remove(); return; }
+  if (ada) { const b = ada.querySelector('b'), t = n + ' kiriman dari aplikasi iPhone lama belum diterapkan.'; if (b.textContent !== t) b.textContent = t; return; }
+  const d = document.createElement('div'); d.className = 'alert mzw-masukan';
+  d.innerHTML = '<span><b>' + n + ' kiriman dari aplikasi iPhone lama belum diterapkan.</b> Isinya ada di folder OneDrive “Masukan iPhone”. Buka aplikasi laptop (masuk sebagai pengirimnya atau Admin) sekali agar diterapkan. Website tidak menerapkan kiriman ini.</span>';
+  v.prepend(d);
+}
 // ---------- Menu samping sebagai laci di HP ----------
 document.addEventListener('DOMContentLoaded', () => {
   const b = document.createElement('button'); b.id = 'mzwMenu'; b.setAttribute('aria-label', 'Buka menu'); b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
@@ -634,7 +656,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (f) { const m = document.querySelector('.main'); if (m) m.scrollTo({ top: 0, behavior: 'smooth' }); }
   };
   const vw = document.getElementById('view');
-  if (vw) new MutationObserver(() => { bungkus(); keForm(); }).observe(vw, { childList: true, subtree: true });
+  if (vw) new MutationObserver(() => { bungkus(); keForm(); masukanBanner(); }).observe(vw, { childList: true, subtree: true });
   // Tahap lihat saja: semua halaman (termasuk Beranda & Pengaturan) memakai mode "hanya lihat" milik app.js
   const v = document.getElementById('view');
   // Beranda, Alur & Pengaturan (Admin) belum bisa menyimpan dari website: paksa mode hanya-lihat; bagian Commerce/Finance/Operation diatur app.js per zona
