@@ -376,7 +376,7 @@ function lstInner(key) {
 }
 // ---------- Website (W3.1): filter & sort ringkas untuk HP – gaya ringkaspaham.id/library, warna Monza ----------
 // Hanya dipakai bila window.MONZA_WEB (diatur monza-web.js); desktop tetap memakai deret tombol di atas.
-// Satu kotak cari + kotak pilihan (daftarnya baru terbuka saat disentuh) + tulisan "Menampilkan N dari M"; mesin daftarnya sama.
+// Satu kotak cari + kotak filter (daftarnya baru terbuka saat disentuh) + tulisan "Menampilkan N dari M"; urutan lewat klik judul kolom (keputusan pemilik).
 const SVG_CARI = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
 const SVG_PANAH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 const SVG_CEK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -385,13 +385,6 @@ function ddHtml(o) {
   const li = o.opts.map(x => `<${x.href ? 'a' : 'button type="button"'} class="dd-o${x.on ? ' on' : ''}" role="option" aria-selected="${x.on ? 'true' : 'false'}"${x.href ? ` href="${esc(x.href)}"` : ''} ${x.attr || ''}><i class="ck">${x.on ? SVG_CEK : ''}</i><span class="dd-l">${esc(x.l)}</span>${x.n != null ? `<span class="dd-n">${x.n}</span>` : ''}</${x.href ? 'a' : 'button'}>`).join('');
   return `<div class="dd${o.cls ? ' ' + o.cls : ''}"><button type="button" class="dd-b${o.on ? ' on' : ''}" data-ddt aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(o.aria || '')}">${o.ic || ''}<span class="dd-l">${esc(o.label)}</span>${o.count != null ? `<span class="dd-n">(${o.count})</span>` : ''}${SVG_PANAH}</button><div class="dd-p" role="listbox">${li}</div></div>`;
 }
-const dirKolom = (c, col) => { // jenis isi kolom menentukan kata untuk arah urutan
-  const v = c.rows.map(r => col.v(r)).find(x => x != null && x !== '' && !(typeof x === 'number' && isNaN(x)));
-  if (typeof v === 'number') return ['terkecil → terbesar', 'terbesar → terkecil'];
-  if (/^\d{4}-\d{2}(-\d{2})?/.test(String(v || ''))) return ['terlama → terbaru', 'terbaru → terlama'];
-  return ['A → Z', 'Z → A'];
-};
-const teksPolos = h => String(h || '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').trim();
 const lstAktif = key => { const c = LCFG[key], s = lstState(key); return (c.groups || []).some((g, gi) => s['f' + gi] !== (g.def || g.opts[0][0])) || !!lsLow(QMEM[key]).trim(); };
 function lstCount(key, n) {
   const c = LCFG[key];
@@ -403,12 +396,8 @@ function lstInnerWeb(key) {
     const cnt = o => o[2] ? c.rows.filter(o[2]).length : c.rows.length, cur = g.opts.find(o => o[0] === s['f' + gi]) || g.opts[0];
     return ddHtml({ aria: 'Filter', label: cur[1], count: cnt(cur), on: cur[0] !== (g.def || g.opts[0][0]), opts: g.opts.map(o => ({ l: o[1], n: cnt(o), on: o[0] === cur[0], attr: `data-ls="${key}|f${gi}|${o[0]}"` })) });
   }).join('');
-  const cols = c.cols.filter(x => x.v), opts = [];
-  cols.forEach(col => { const dr = dirKolom(c, col), lb = teksPolos(col.l) || col.k; [1, -1].forEach((d, i) => opts.push({ l: lb + ' · ' + dr[i], on: s.s === col.k && s.d === d, attr: `data-ls="${key}|o|${col.k}:${d}"`, kol: col })); });
-  const now = opts.find(o => o.on) || opts[0];
-  const urut = opts.length ? ddHtml({ aria: 'Urutan', cls: 'dd-urut', ic: '<em class="dd-i">Urut</em>', label: now.l, opts }) : '';
   const cari = c.cari ? `<div class="lv-s">${SVG_CARI}<input type="search" class="lv-q" data-lsq="${key}" value="${esc(QMEM[key] || '')}" placeholder="${esc(c.ph || 'Cari…')}" aria-label="Cari"></div>` : '';
-  return `<div class="lv-bar lv-w">${cari}${grp}${urut}</div><div class="lv-t">${lstTable(key)}</div>`;
+  return `<div class="lv-bar lv-w">${cari}${grp}</div><div class="lv-t">${lstTable(key)}</div>`;
 }
 // Kotak pilihan terbuka/tertutup (dipakai daftar dan Rentang waktu)
 function ddTutup(d) { d.classList.remove('open', 'up', 'rt'); const b = d.querySelector('[data-ddt]'); if (b) b.setAttribute('aria-expanded', 'false'); }
@@ -1770,7 +1759,7 @@ ROUTES['finance/laporan'] = (_id, q) => {
       <h2>Tagihan & penjualan belum dibayar</h2><table>${tagih.map(x => row(esc(x.no) + ' · ' + esc(x.eo || '') + ' · ' + esc(x.acara || ''), rp(invTot(x) - invPaid(x)))).join('')}${piut.map(p => row(esc(p.ket), rp(p.n))).join('')}${tagih.length || piut.length ? '' : row('Tidak ada', '')}</table>
     </body></html>`;
     const ok = await api.savePdf(html, (Rg.satu ? `Laporan Monza ${Rg.a.slice(0, 7)}` : `Laporan Monza ${Rg.a} sd ${Rg.z}`) + '.pdf');
-    if (ok) toast('Laporan PDF tersimpan.');
+    if (ok) toast(window.MONZA_WEB ? 'Pilih “Simpan sebagai PDF” di jendela cetak untuk menyimpan laporan.' : 'Laporan PDF tersimpan.');
   };
   V.onData = rerender;
 };
@@ -2425,7 +2414,7 @@ ROUTES['commerce/penawaran'] = (id, q) => {
     if (a === 'pdf') {
       if (!kunci() && (dirty || !ex)) { if (!(await simpan())) return; }
       const ok = await api.savePdf(await pnHtml(F), `Penawaran ${F.id} ${F.eo || ''}.pdf`.replace(/\s+/g, ' ').trim());
-      if (ok) toast('PDF penawaran tersimpan.');
+      if (ok) toast(window.MONZA_WEB ? 'Pilih “Simpan sebagai PDF” di jendela cetak untuk menyimpan penawaran.' : 'PDF penawaran tersimpan.');
       if (!ex) go('#/commerce/penawaran/' + F.id);
     }
     if (a === 'wa') { await api.copy(pnWa(F)); toast('Pesan WA disalin. Tempel di WhatsApp.'); }

@@ -149,8 +149,6 @@ input[type=date]::-webkit-date-and-time-value,input[type=month]::-webkit-date-an
 /* Rentang waktu (Kas, Laporan): satu kotak pilihan, bukan tujuh tombol */
 .rg-w .dd{flex:0 1 220px;min-width:170px}
 @media (max-width:480px){.rg-w .dd{flex:1 1 100%}}
-/* Urutan memakai satu baris penuh di HP supaya namanya tidak terpotong */
-@media (max-width:600px){.lv-w .dd-urut{grid-column:1/-1}}
 /* Ikon urutan di judul kolom: garis biasa, bukan emoji */
 .tbl th .ar svg{display:inline-block;vertical-align:-2px;width:11px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .tbl th .ar{font-size:0}
