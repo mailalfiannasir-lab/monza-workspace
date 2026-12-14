@@ -115,3 +115,42 @@ input[type=date]::-webkit-date-and-time-value,input[type=month]::-webkit-date-an
   .tbl.bya tfoot td{border:0;padding:0!important;background:none}
   .tbl.bya tfoot td:empty{display:none}
 }
+
+/* ---------- Filter & sort ringkas (W3.1, 14 Des 2026): gaya ringkaspaham.id/library, warna Monza ---------- */
+/* Satu kotak cari, lalu kotak-kotak pilihan; daftar pilihannya baru terbuka saat disentuh (tidak ada deret tombol di layar) */
+.lv-bar.lv-w{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;align-items:center;margin:0 0 10px}
+.lv-w .lv-s{grid-column:1/-1;position:relative}
+.lv-s svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);width:16px;height:16px;fill:none;stroke:var(--mute);stroke-width:2;stroke-linecap:round;pointer-events:none}
+.lv-w .lv-q{display:block;width:100%;max-width:none;margin:0;min-height:44px;padding:8px 12px 8px 38px;border-radius:14px}
+.dd{position:relative;min-width:0}
+.dd-b{width:100%;min-height:44px;display:flex;align-items:center;gap:6px;padding:8px 10px 8px 12px;border:1px solid var(--line2);border-radius:14px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.dd-b:hover{border-color:var(--caramel)}
+.dd-b.on{border-color:var(--red);background:var(--redbg);color:var(--red2)}
+.dd-b .dd-l{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd-b .dd-n{flex:none;font-size:12.5px;font-weight:500;color:var(--mute)}
+.dd-b.on .dd-n{color:var(--red2)}
+.dd-b svg{flex:none;width:16px;height:16px;fill:none;stroke:var(--mute);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s ease}
+.dd.open .dd-b{border-color:var(--red)}
+.dd.open .dd-b svg{transform:rotate(180deg)}
+.dd-i{flex:none;font-style:normal;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--mute2)}
+.dd-p{display:none;position:absolute;z-index:70;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:min(92vw,380px);max-height:min(52vh,340px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:6px;background:var(--card);border:1px solid var(--line2);border-radius:14px;box-shadow:0 14px 40px rgba(43,26,20,.16)}
+.dd.open .dd-p{display:block}
+.dd.up .dd-p{top:auto;bottom:calc(100% + 6px)}
+.dd.rt .dd-p{left:auto;right:0}
+.dd-o{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:8px 10px;border:0;border-radius:10px;background:none;color:var(--ink);font:inherit;font-size:14.5px;text-align:left;text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.dd-o:hover,.dd-o:focus-visible{background:var(--soft);outline:0}
+.dd-o.on{font-weight:800}
+.dd-o .ck{flex:none;width:16px;height:16px;font-style:normal}
+.dd-o .ck svg{width:16px;height:16px;fill:none;stroke:var(--red);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.dd-o .dd-l{flex:1;min-width:0}
+.dd-o .dd-n{flex:none;font-size:12.5px;color:var(--mute)}
+.lv-cnt{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 8px;font-size:13px;color:var(--mute)}
+.lv-rs{border:0;background:none;padding:6px 4px;font:inherit;font-weight:700;color:var(--red);cursor:pointer}
+/* Rentang waktu (Kas, Laporan): satu kotak pilihan, bukan tujuh tombol */
+.rg-w .dd{flex:0 1 220px;min-width:170px}
+@media (max-width:480px){.rg-w .dd{flex:1 1 100%}}
+/* Urutan memakai satu baris penuh di HP supaya namanya tidak terpotong */
+@media (max-width:600px){.lv-w .dd-urut{grid-column:1/-1}}
+/* Ikon urutan di judul kolom: garis biasa, bukan emoji */
+.tbl th .ar svg{display:inline-block;vertical-align:-2px;width:11px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tbl th .ar{font-size:0}

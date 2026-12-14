@@ -1,4 +1,4 @@
-// Monza Workspace – versi website (tahap W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
+// Monza Workspace – versi website (tahap W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
 // Pengganti "pintu" window.monza milik aplikasi desktop (preload.js + main.js) untuk browser.
 // Layar (app/*.html, app.js) dipakai apa adanya; yang berbeda hanya asal data:
 //   desktop  → folder OneDrive di laptop (Electron)
@@ -7,7 +7,8 @@
 // setiap pembaruan hanya mengambil berkas yang berubah (Graph delta).
 'use strict';
 (() => {
-const VERSI_WEB = 'W3';
+window.MONZA_WEB = true; // app.js: filter & sort ringkas untuk HP (W3.1)
+const VERSI_WEB = 'W3.1';
 const CLIENT_ID = '66b0fb81-0a13-4e69-87b8-b8c94c04b9b9'; // aplikasi Microsoft "Monza Workspace iPhone" (alamat balik …/monza-workspace/ ditambah 14 Des 2026)
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const SCOPE = 'Files.ReadWrite offline_access';

@@ -355,19 +355,77 @@ function lstRows(key) {
   }
   return rows;
 }
+// Ikon urutan di judul kolom: website memakai ikon garis biasa (iPhone menggambar ↕ sebagai emoji); desktop tetap teks
+const ikonUrut = d => window.MONZA_WEB
+  ? `<svg viewBox="0 0 12 14" aria-hidden="true">${d > 0 ? '<path d="M6 12V2M2.5 5.5L6 2l3.5 3.5"/>' : d < 0 ? '<path d="M6 2v10M2.5 8.5L6 12l3.5-3.5"/>' : '<path d="M3 5.5L6 2.5l3 3M3 8.5l3 3 3-3"/>'}</svg>`
+  : (d > 0 ? '▲' : d < 0 ? '▼' : '↕');
 function lstTable(key) {
   const c = LCFG[key], s = lstState(key);
   if (!c.rows.length) return c.empty0 || '<div class="empty">Belum ada data.</div>';
   const rows = lstRows(key);
-  if (!rows.length) return '<div class="empty">Tidak ada yang cocok dengan filter atau kata cari ini.</div>';
-  return `<table class="tbl"><thead><tr>${c.cols.map(x => `<th class="${x.r ? 'r' : ''}${x.v ? ' srt' : ''}"${x.v ? ` data-ls="${key}|s|${x.k}" title="Klik untuk mengurutkan"` : ''}${x.w ? ` style="width:${x.w}"` : ''}>${x.l}${x.v ? `<span class="ar">${s.s === x.k ? (s.d > 0 ? '▲' : '▼') : '↕'}</span>` : ''}</th>`).join('')}</tr></thead><tbody>${rows.map(c.row).join('')}</tbody>${c.foot ? c.foot(rows) : ''}</table>`;
+  const cnt = window.MONZA_WEB ? lstCount(key, rows.length) : '';
+  if (!rows.length) return cnt + '<div class="empty">Tidak ada yang cocok dengan filter atau kata cari ini.</div>';
+  return cnt + `<table class="tbl"><thead><tr>${c.cols.map(x => `<th class="${x.r ? 'r' : ''}${x.v ? ' srt' : ''}"${x.v ? ` data-ls="${key}|s|${x.k}" title="Klik untuk mengurutkan"` : ''}${x.w ? ` style="width:${x.w}"` : ''}>${x.l}${x.v ? `<span class="ar">${ikonUrut(s.s === x.k ? s.d : 0)}</span>` : ''}</th>`).join('')}</tr></thead><tbody>${rows.map(c.row).join('')}</tbody>${c.foot ? c.foot(rows) : ''}</table>`;
 }
 function lstInner(key) {
+  if (window.MONZA_WEB) return lstInnerWeb(key);
   const c = LCFG[key], s = lstState(key);
   const grp = (c.groups || []).map((g, gi) => `<div class="lv-f">${g.opts.map(o => `<button class="btn sm${s['f' + gi] === o[0] ? ' pri' : ''}" data-ls="${key}|f${gi}|${o[0]}">${o[1]} (${o[2] ? c.rows.filter(o[2]).length : c.rows.length})</button>`).join('')}</div>`).join('');
   const cari = c.cari ? `<input type="search" class="lv-q" data-lsq="${key}" value="${esc(QMEM[key] || '')}" placeholder="${esc(c.ph || 'Cari…')}" aria-label="Cari">` : '';
   return (grp || cari ? `<div class="lv-bar">${grp}${cari}</div>` : '') + `<div class="lv-t">${lstTable(key)}</div>`;
 }
+// ---------- Website (W3.1): filter & sort ringkas untuk HP – gaya ringkaspaham.id/library, warna Monza ----------
+// Hanya dipakai bila window.MONZA_WEB (diatur monza-web.js); desktop tetap memakai deret tombol di atas.
+// Satu kotak cari + kotak pilihan (daftarnya baru terbuka saat disentuh) + tulisan "Menampilkan N dari M"; mesin daftarnya sama.
+const SVG_CARI = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
+const SVG_PANAH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+const SVG_CEK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+// Satu kotak pilihan. opts = [{ l: label, n?: jumlah, on: terpilih, attr: atribut HTML, href?: bila tautan }]
+function ddHtml(o) {
+  const li = o.opts.map(x => `<${x.href ? 'a' : 'button type="button"'} class="dd-o${x.on ? ' on' : ''}" role="option" aria-selected="${x.on ? 'true' : 'false'}"${x.href ? ` href="${esc(x.href)}"` : ''} ${x.attr || ''}><i class="ck">${x.on ? SVG_CEK : ''}</i><span class="dd-l">${esc(x.l)}</span>${x.n != null ? `<span class="dd-n">${x.n}</span>` : ''}</${x.href ? 'a' : 'button'}>`).join('');
+  return `<div class="dd${o.cls ? ' ' + o.cls : ''}"><button type="button" class="dd-b${o.on ? ' on' : ''}" data-ddt aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(o.aria || '')}">${o.ic || ''}<span class="dd-l">${esc(o.label)}</span>${o.count != null ? `<span class="dd-n">(${o.count})</span>` : ''}${SVG_PANAH}</button><div class="dd-p" role="listbox">${li}</div></div>`;
+}
+const dirKolom = (c, col) => { // jenis isi kolom menentukan kata untuk arah urutan
+  const v = c.rows.map(r => col.v(r)).find(x => x != null && x !== '' && !(typeof x === 'number' && isNaN(x)));
+  if (typeof v === 'number') return ['terkecil → terbesar', 'terbesar → terkecil'];
+  if (/^\d{4}-\d{2}(-\d{2})?/.test(String(v || ''))) return ['terlama → terbaru', 'terbaru → terlama'];
+  return ['A → Z', 'Z → A'];
+};
+const teksPolos = h => String(h || '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').trim();
+const lstAktif = key => { const c = LCFG[key], s = lstState(key); return (c.groups || []).some((g, gi) => s['f' + gi] !== (g.def || g.opts[0][0])) || !!lsLow(QMEM[key]).trim(); };
+function lstCount(key, n) {
+  const c = LCFG[key];
+  return `<div class="lv-cnt"><span>Menampilkan ${n} dari ${c.rows.length} ${esc(c.unit || 'data')}</span>${lstAktif(key) ? `<button type="button" class="lv-rs" data-ls="${key}|r|x">Atur ulang</button>` : ''}</div>`;
+}
+function lstInnerWeb(key) {
+  const c = LCFG[key], s = lstState(key);
+  const grp = (c.groups || []).map((g, gi) => {
+    const cnt = o => o[2] ? c.rows.filter(o[2]).length : c.rows.length, cur = g.opts.find(o => o[0] === s['f' + gi]) || g.opts[0];
+    return ddHtml({ aria: 'Filter', label: cur[1], count: cnt(cur), on: cur[0] !== (g.def || g.opts[0][0]), opts: g.opts.map(o => ({ l: o[1], n: cnt(o), on: o[0] === cur[0], attr: `data-ls="${key}|f${gi}|${o[0]}"` })) });
+  }).join('');
+  const cols = c.cols.filter(x => x.v), opts = [];
+  cols.forEach(col => { const dr = dirKolom(c, col), lb = teksPolos(col.l) || col.k; [1, -1].forEach((d, i) => opts.push({ l: lb + ' · ' + dr[i], on: s.s === col.k && s.d === d, attr: `data-ls="${key}|o|${col.k}:${d}"`, kol: col })); });
+  const now = opts.find(o => o.on) || opts[0];
+  const urut = opts.length ? ddHtml({ aria: 'Urutan', cls: 'dd-urut', ic: '<em class="dd-i">Urut</em>', label: now.l, opts }) : '';
+  const cari = c.cari ? `<div class="lv-s">${SVG_CARI}<input type="search" class="lv-q" data-lsq="${key}" value="${esc(QMEM[key] || '')}" placeholder="${esc(c.ph || 'Cari…')}" aria-label="Cari"></div>` : '';
+  return `<div class="lv-bar lv-w">${cari}${grp}${urut}</div><div class="lv-t">${lstTable(key)}</div>`;
+}
+// Kotak pilihan terbuka/tertutup (dipakai daftar dan Rentang waktu)
+function ddTutup(d) { d.classList.remove('open', 'up', 'rt'); const b = d.querySelector('[data-ddt]'); if (b) b.setAttribute('aria-expanded', 'false'); }
+function ddBuka(d) {
+  d.classList.add('open'); const b = d.querySelector('[data-ddt]'), p = d.querySelector('.dd-p'); if (b) b.setAttribute('aria-expanded', 'true');
+  const r = d.getBoundingClientRect(), h = p.offsetHeight, w = p.offsetWidth, vh = window.innerHeight, vw = window.innerWidth;
+  if (r.bottom + 6 + h > vh - 8 && r.top - 6 - h > 8) d.classList.add('up');
+  if (r.left + w > vw - 8) d.classList.add('rt');
+  const cur = p.querySelector('.dd-o.on'); if (cur && p.scrollHeight > p.clientHeight) p.scrollTop = Math.max(0, cur.offsetTop - 60);
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-ddt]'), dd = t && t.closest('.dd');
+  document.querySelectorAll('.dd.open').forEach(d => { if (d !== dd) ddTutup(d); });
+  if (dd) { if (dd.classList.contains('open')) ddTutup(dd); else ddBuka(dd); return; }
+  const o = e.target.closest('.dd-o'); if (o) { const d = o.closest('.dd'); if (d) ddTutup(d); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.dd.open').forEach(ddTutup); });
 // Buat daftar: cfg = { rows, cols:[{k,l,v?,r?,w?,d0?}], row, sort:[kolom, 1|-1], groups?:[{def, opts:[[id,label,fn?]]}], cari?, ph?, foot?, empty0?, done? }
 function lst(key, cfg) { LCFG[key] = cfg; return `<div class="lv" id="lv-${key}">${lstInner(key)}</div>`; }
 function lstDone(key) { const c = LCFG[key]; if (c && c.done) c.done(); }
@@ -375,7 +433,10 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-ls]'); if (!b) return;
   const [key, k, v] = b.dataset.ls.split('|'); if (!LCFG[key]) return;
   const s = lstState(key);
-  if (k === 's') { if (s.s === v) s.d = -s.d; else { s.s = v; s.d = (LCFG[key].cols.find(x => x.k === v) || {}).d0 || 1; } } else s[k] = v;
+  if (k === 's') { if (s.s === v) s.d = -s.d; else { s.s = v; s.d = (LCFG[key].cols.find(x => x.k === v) || {}).d0 || 1; } }
+  else if (k === 'o') { const [kk, dd] = v.split(':'); s.s = kk; s.d = +dd > 0 ? 1 : -1; }
+  else if (k === 'r') { (LCFG[key].groups || []).forEach((g, gi) => { s['f' + gi] = g.def || g.opts[0][0]; }); QMEM[key] = ''; }
+  else s[k] = v;
   lsSave();
   const el = $('#lv-' + key); if (el) { el.innerHTML = lstInner(key); lstDone(key); }
 });
@@ -551,7 +612,7 @@ ROUTES['commerce/event'] = (id, q) => id ? vEventForm(id, q || {}) : vEventList(
 function vEventList(q) {
   if (q.f) { (LSTATE.event || (LSTATE.event = {})).f0 = q.f; lsSave(); }
   const nilaiN = e => { const inv = evInvoice(e), cl = byId('closing', e.id); return cl && cl.final && cl.hasil ? cl.hasil.laba : e.jenis === 'paket' ? (inv ? invTot(inv) : dasarHarga(e) ? linesTot(dealLines(e)) : null) : null; };
-  $('#view').innerHTML = head('Commerce', 'Event &amp; Booking', 'Semua event: paket (mis. wedding) dan jualan per cup (mis. festival kopi).', '<a class="btn pri" href="#/commerce/event/baru">+ Event baru</a>') + lst('event', {
+  $('#view').innerHTML = head('Commerce', 'Event &amp; Booking', 'Semua event: paket (mis. wedding) dan jualan per cup (mis. festival kopi).', '<a class="btn pri" href="#/commerce/event/baru">+ Event baru</a>') + lst('event', { unit: 'event',
     rows: D.events,
     groups: [{ def: 'aktif', opts: [['aktif', 'Aktif', e => ['rencana', 'konfirmasi'].includes(evState(e))], ['closing', 'Menunggu closing', e => evState(e) === 'closing'], ['ditutup', 'Ditutup', e => evState(e) === 'ditutup'], ['batal', 'Dibatalkan', e => evState(e) === 'batal'], ['semua', 'Semua']] },
       { def: 'semua', opts: [['semua', 'Paket & per cup'], ['paket', 'Paket', e => e.jenis === 'paket'], ['percup', 'Per cup', e => e.jenis === 'percup']] }],
@@ -748,7 +809,7 @@ function vEventForm(id, q = {}) {
 // ---------- Commerce › Paket ----------
 ROUTES['commerce/paket'] = id => id ? vPaketForm(id) : vPaketList();
 function vPaketList() {
-  $('#view').innerHTML = head('Commerce', 'Paket Booth', 'Paket untuk wedding/acara: jumlah pax, perkiraan komposisi menu, dan harga paket. Modal bahan dihitung otomatis dari resep.', '<a class="btn pri" href="#/commerce/paket/baru">+ Paket baru</a>') + lst('paket', {
+  $('#view').innerHTML = head('Commerce', 'Paket Booth', 'Paket untuk wedding/acara: jumlah pax, perkiraan komposisi menu, dan harga paket. Modal bahan dihitung otomatis dari resep.', '<a class="btn pri" href="#/commerce/paket/baru">+ Paket baru</a>') + lst('paket', { unit: 'paket',
     rows: D.paket, groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', x => x.aktif !== false], ['non', 'Nonaktif', x => x.aktif === false]] }],
     cari: p => p.nama, ph: 'Cari paket…', sort: ['nama', 1],
     cols: [{ k: 'nama', l: 'Paket', v: p => p.nama }, { k: 'pax', l: 'Jumlah pax', r: 1, v: p => hitPaket(p).cup, d0: -1 }, { k: 'harga', l: 'Harga paket', r: 1, v: p => hitPaket(p).harga || null, d0: -1 }, { k: 'modal', l: 'Modal bahan (HPP)', r: 1, v: p => { const h = hitPaket(p); return h.rows.length ? h.modal : null; }, d0: -1 }, { k: 'ut', l: 'Perkiraan untung kotor', r: 1, v: p => { const h = hitPaket(p); return h.harga && h.rows.length ? h.untung : null; }, d0: -1 }, { k: 'st', l: '' }],
@@ -825,7 +886,7 @@ function vBahan(id) {
   const pakai = b => [...D.menu.filter(m => (m.resep || []).some(r => r.bahanId === b.id)), ...D.setkemasan.filter(st => (st.isi || []).some(r => r.bahanId === b.id)).map(st => ({ nama: 'set ' + st.nama }))];
   const KAT = { bahan: 'Bahan baku', kemasan: 'Kemasan & pelengkap' };
   $('#view').innerHTML = head('Operation', 'Bahan', 'Daftar bahan dan harga beli terakhir. Harga per gram/ml/pcs dihitung otomatis dan dipakai untuk HPP.', '<a class="btn pri" href="#/operation/bahan/baru">+ Bahan baru</a>') + `
-  <div class="split"><div>${lst('bahan', {
+  <div class="split"><div>${lst('bahan', { unit: 'bahan',
     rows: D.bahan, groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['bahan', 'Bahan baku', b => (b.kategori || 'bahan') === 'bahan'], ['kemasan', 'Kemasan', b => b.kategori === 'kemasan']] }],
     cari: b => b.nama, ph: 'Cari bahan…', sort: ['nama', 1],
     cols: [{ k: 'nama', l: 'Bahan', v: b => b.nama }, { k: 'kem', l: 'Kemasan beli' }, { k: 'harga', l: 'Harga beli', r: 1, v: b => num(b.beliHarga) || null, d0: -1 }, { k: 'sat', l: 'Harga per satuan', r: 1, v: b => hargaSatuan(b) || null, d0: -1 }, { k: 'tgl', l: 'Tgl harga', v: b => b.tglHarga || '', d0: -1 }, { k: 'pakai', l: 'Dipakai', r: 1, v: b => pakai(b).length, d0: -1 }],
@@ -869,7 +930,7 @@ function vBahan(id) {
 // ---------- Operation › Menu & Resep ----------
 ROUTES['operation/menu'] = id => id ? vMenuForm(id) : vMenuList();
 function vMenuList() {
-  $('#view').innerHTML = head('Operation', 'Menu &amp; Resep', 'Resep per cup (bahan + takaran). HPP dihitung otomatis; harga jual diatur di Finance › HPP &amp; Harga Jual.', '<a class="btn pri" href="#/operation/menu/baru">+ Menu baru</a>') + lst('menu', {
+  $('#view').innerHTML = head('Operation', 'Menu &amp; Resep', 'Resep per cup (bahan + takaran). HPP dihitung otomatis; harga jual diatur di Finance › HPP &amp; Harga Jual.', '<a class="btn pri" href="#/operation/menu/baru">+ Menu baru</a>') + lst('menu', { unit: 'menu',
     rows: D.menu, groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', x => x.aktif !== false], ['non', 'Nonaktif', x => x.aktif === false]] }],
     cari: m => m.nama, ph: 'Cari menu…', sort: ['nama', 1],
     cols: [{ k: 'nama', l: 'Menu', v: m => m.nama }, { k: 'n', l: 'Bahan di resep', r: 1, v: m => (m.resep || []).filter(r => r.bahanId || r.setId).length, d0: -1 }, { k: 'hpp', l: 'HPP / cup', r: 1, v: m => { const h = hppMenu(m); return h.ada ? h.hpp : null; }, d0: -1 }, { k: 'harga', l: 'Harga jual', r: 1, v: m => num(m.harga) || null, d0: -1 }, { k: 'st', l: '' }],
@@ -949,14 +1010,14 @@ function vClosingList() {
   const drafBatal = D.closing.filter(c => !c.final).map(c => ({ c, e: byId('events', c.eventId) })).filter(x => x.e && evState(x.e) === 'batal');
   const JNS = [['semua', 'Paket & per cup'], ['paket', 'Paket', x => (x.e || x).jenis === 'paket'], ['percup', 'Per cup', x => (x.e || x).jenis === 'percup']];
   $('#view').innerHTML = head('Operation', 'Closing Event', 'Diisi setelah event selesai. Hasilnya: pax tersaji / cup terjual, Omzet (Pendapatan Kotor), HPP, biaya, dan laba per event.') + `
-  <h2>Menunggu closing (${tunggu.length})</h2>${lst('closing_tunggu', {
+  <h2>Menunggu closing (${tunggu.length})</h2>${lst('closing_tunggu', { unit: 'acara',
     rows: tunggu, groups: [{ def: 'semua', opts: JNS }], cari: e => [e.nama, e.lokasi, e.eo].join(' '), ph: 'Cari acara…', sort: ['tgl', -1],
     cols: [{ k: 'tgl', l: 'Tanggal', v: e => e.tanggal || '', d0: -1 }, { k: 'nama', l: 'Acara', v: e => e.nama }, { k: 'jenis', l: 'Jenis', v: e => e.jenis }, { k: 'st', l: 'Status closing', v: e => byId('closing', e.id) ? 'draf' : 'belum' }, { k: 'x', l: '' }],
     row: e => `<tr class="click" data-go="#/operation/closing/${esc(e.id)}"><td>${fDate(e.tanggal, 1)}</td><td><b>${esc(e.nama)}</b><div class="mini">${esc(e.lokasi || '')}</div></td><td>${jenisChip(e.jenis)}</td><td>${byId('closing', e.id) ? '<span class="chip warn">Draf</span>' : '<span class="chip">Belum mulai</span>'}</td><td class="r"><span class="btn sm pri">Closing</span></td></tr>`,
     empty0: '<div class="empty">Tidak ada event yang menunggu closing. Event masuk ke sini mulai hari event-nya.</div>'
   })}
   ${drafBatal.length ? `<h2 style="margin-top:24px">Draf closing event dibatalkan (${drafBatal.length})</h2><p class="hint" style="margin:0 0 8px">Event ini sudah dibatalkan, tetapi masih punya draf closing. Buka lalu pilih “Hapus draf closing” bila tidak dipakai.</p><div class="lines">${drafBatal.map(({ c, e }) => `<div class="card flat" style="padding:10px 12px"><a href="#/operation/closing/${esc(e.id)}"><b>${esc(e.nama)}</b></a> <span class="mini">${fDate(e.tanggal, 1)}</span> <span class="chip">Dibatalkan</span> <span class="chip warn">Draf</span></div>`).join('')}</div>` : ''}
-  <h2 style="margin-top:24px">Sudah ditutup (${sudah.length})</h2>${lst('closing_tutup', {
+  <h2 style="margin-top:24px">Sudah ditutup (${sudah.length})</h2>${lst('closing_tutup', { unit: 'acara',
     rows: sudah, groups: [{ def: 'semua', opts: JNS }], cari: x => [x.e.nama, x.e.lokasi, x.e.eo].join(' '), ph: 'Cari acara…', sort: ['tgl', -1],
     cols: [{ k: 'tgl', l: 'Tanggal', v: x => x.e.tanggal || '', d0: -1 }, { k: 'nama', l: 'Acara', v: x => x.e.nama }, { k: 'jenis', l: 'Jenis', v: x => x.e.jenis }, { k: 'cup', l: 'Pax / cup', r: 1, v: x => x.c.hasil.cup, d0: -1 }, { k: 'omzet', l: 'Omzet', r: 1, v: x => x.c.hasil.omzet, d0: -1 }, { k: 'hpp', l: 'HPP', r: 1, v: x => x.c.hasil.hpp, d0: -1 }, { k: 'biaya', l: 'Biaya', r: 1, v: x => x.c.hasil.biaya, d0: -1 }, { k: 'laba', l: 'Laba', r: 1, v: x => x.c.hasil.laba, d0: -1 }],
     row: ({ c, e }) => `<tr class="click" data-go="#/operation/closing/${esc(e.id)}"><td>${fDate(e.tanggal, 1)}</td><td><b>${esc(e.nama)}</b></td><td>${jenisChip(e.jenis)}</td><td class="r">${fQ(c.hasil.cup)} <span class="mini">${e.jenis === 'percup' ? 'cup' : 'pax'}</span></td><td class="r">${rp(c.hasil.omzet)}</td><td class="r">${rp(c.hasil.hpp)}</td><td class="r">${rp(c.hasil.biaya)}</td><td class="r ${sign(c.hasil.laba)}"><b>${rp(c.hasil.laba)}</b></td></tr>`,
@@ -1219,7 +1280,7 @@ ROUTES['finance/hpp'] = () => {
     const hjN = m => num(HJ[m.id] ?? m.harga) || null;
     $('#view').innerHTML = head('Finance', 'HPP &amp; Harga Jual', 'HPP (Harga Pokok Penjualan) = modal bahan per cup, dihitung dari resep di Operation. Di sini Finance menetapkan harga jual.', '<button class="btn pri" data-a="save" id="saveHJ" disabled>Simpan harga</button>') + `
     <div class="grid">
-    ${lst('hpp', {
+    ${lst('hpp', { unit: 'menu',
       rows: D.menu, groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', x => x.aktif !== false], ['non', 'Nonaktif', x => x.aktif === false]] }], cari: m => m.nama, ph: 'Cari menu…', sort: ['nama', 1], done: calc,
       cols: [{ k: 'nama', l: 'Menu', v: m => m.nama }, { k: 'hpp', l: 'HPP / cup', r: 1, v: m => { const h = hppMenu(m); return h.ada ? h.hpp : null; }, d0: -1 }, { k: 'hj', l: 'Harga jual (Rp)', w: '170px', v: hjN, d0: -1 }, { k: 'ut', l: 'Untung kotor / cup', r: 1, v: m => hjN(m) ? hjN(m) - hppMenu(m).hpp : null, d0: -1 }, { k: 'pc', l: 'Persentase modal', r: 1, v: m => hjN(m) ? hppMenu(m).hpp / hjN(m) : null }, { k: 'st', l: '' }],
       row: m => `<tr data-row="${esc(m.id)}"><td><a href="#/operation/menu/${esc(m.id)}"><b>${esc(m.nama)}</b></a>${m.aktif === false ? ' <span class="chip dark">Nonaktif</span>' : ''}</td><td class="r" data-c="hpp"></td><td><input data-hj="${esc(m.id)}" inputmode="numeric" value="${fN(HJ[m.id] ?? m.harga)}"></td><td class="r" data-c="ut"></td><td class="r" data-c="pc"></td><td data-c="st"></td></tr>`,
@@ -1227,7 +1288,7 @@ ROUTES['finance/hpp'] = () => {
     })}
     <div id="rawan"></div>
     <div class="card flat"><h3>Arti istilah</h3><p class="hint" style="margin:0"><b>HPP</b> = modal bahan per cup (kopi, susu, cup, dll.). <b>Untung kotor</b> = harga jual − HPP, belum dikurangi biaya event (transport, sewa booth). <b>Persentase modal</b> = HPP ÷ harga jual; makin kecil, makin besar ruang untung.</p></div>
-    ${D.paket.length ? `<div><h2>Paket booth</h2>${lst('hpp_paket', {
+    ${D.paket.length ? `<div><h2>Paket booth</h2>${lst('hpp_paket', { unit: 'paket',
       rows: D.paket.filter(p => p.aktif !== false), sort: ['nama', 1],
       cols: [{ k: 'nama', l: 'Paket', v: p => p.nama }, { k: 'pax', l: 'Pax', r: 1, v: p => hitPaket(p).cup, d0: -1 }, { k: 'harga', l: 'Harga paket', r: 1, v: p => hitPaket(p).harga, d0: -1 }, { k: 'modal', l: 'Modal bahan', r: 1, v: p => hitPaket(p).modal, d0: -1 }, { k: 'ut', l: 'Untung kotor', r: 1, v: p => hitPaket(p).untung, d0: -1 }, { k: 'pc', l: 'Persentase modal', r: 1, v: p => { const h = hitPaket(p); return h.harga ? h.modal / h.harga : null; } }],
       row: p => { const h = hitPaket(p); return `<tr class="click" data-go="#/commerce/paket/${esc(p.id)}"><td><b>${esc(p.nama)}</b></td><td class="r">${h.cup}</td><td class="r">${rp(h.harga)}</td><td class="r">${rp(h.modal)}</td><td class="r ${sign(h.untung)}">${rp(h.untung)}</td><td class="r">${pct(h.modal, h.harga)}</td></tr>`; }
@@ -1297,7 +1358,7 @@ function vInvoiceList() {
   const urutSt = x => x.batal ? 4 : invLate(x) ? 1 : invStatus(x) === 'Belum lunas' ? 2 : 3;
   $('#view').innerHTML = head('Finance', 'Invoice', 'Semua tagihan. Klik satu baris untuk membuka invoice-nya. “+ Invoice baru” bisa dari event (otomatis terisi) atau tanpa event (mis. pesanan kantor).', '<a class="btn pri" href="#/finance/invoice/baru">+ Invoice baru</a>') + `
   <div class="g3" style="margin-bottom:14px"><div class="card kpi"><span>Sisa tagihan belum lunas</span><b class="${belum.length ? 'neg' : ''}">${rp(belum.reduce((a, x) => a + sisaOf(x), 0))}</b></div><div class="card kpi"><span>Invoice belum lunas</span><b>${belum.length}</b></div><div class="card kpi"><span>Lewat batas pelunasan</span><b class="${late.length ? 'neg' : ''}">${late.length}</b></div></div>
-  ${lst('invoice', {
+  ${lst('invoice', { unit: 'invoice',
     rows: D.invoices,
     groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['belum', 'Belum lunas', x => invStatus(x) === 'Belum lunas'], ['lunas', 'Lunas', x => invStatus(x) === 'Lunas'], ['lewat', 'Lewat batas', invLate], ['batal', 'Dibatalkan', x => !!x.batal]] }],
     cari: x => [x.no, x.eo, x.pic, x.acara, x.lokasi].join(' '), ph: 'Cari nomor, EO, acara…',
@@ -1434,7 +1495,10 @@ function rentangDari(q, page) {
   const qs = 'r=' + r + (r === 'bulan' ? '&b=' + b : '') + (r === 'khusus' ? '&a=' + a + '&z=' + z : '');
   return { r, a, z, b, satu, label, mons, qs, hari: Math.round((new Date(z) - new Date(a)) / 864e5) + 1 };
 }
-const rgBar = (Rg, base) => `<div class="rg" role="group" aria-label="Rentang waktu">${RG_PRE.map(([k, l]) => `<a class="rgc${Rg.r === k ? ' on' : ''}" href="#/${base}?r=${k}${k === 'bulan' ? '&b=' + Rg.b : ''}${k === 'khusus' ? '&a=' + Rg.a + '&z=' + Rg.z : ''}">${l}</a>`).join('')}
+const rgBarWeb = (Rg, base) => `<div class="rg rg-w" role="group" aria-label="Rentang waktu">${ddHtml({ aria: 'Rentang waktu', ic: '<em class="dd-i">Rentang</em>', label: (RG_PRE.find(x => x[0] === Rg.r) || RG_PRE[0])[1], opts: RG_PRE.map(([k, l]) => ({ l, on: Rg.r === k, href: `#/${base}?r=${k}${k === 'bulan' ? '&b=' + Rg.b : ''}${k === 'khusus' ? '&a=' + Rg.a + '&z=' + Rg.z : ''}` })) })}
+  ${Rg.r === 'bulan' ? `<label class="rgi">Bulan<input type="month" id="rgB" value="${Rg.b}"></label>` : ''}${Rg.r === 'khusus' ? `<label class="rgi">Dari<input type="date" id="rgA" value="${Rg.a}"></label><label class="rgi">Sampai<input type="date" id="rgZ" value="${Rg.z}"></label>` : ''}
+  <span class="rgl">${esc(Rg.satu ? Rg.label : Rg.label + ' · ' + Rg.hari + ' hari')}</span></div>`;
+const rgBar = (Rg, base) => window.MONZA_WEB ? rgBarWeb(Rg, base) : `<div class="rg" role="group" aria-label="Rentang waktu">${RG_PRE.map(([k, l]) => `<a class="rgc${Rg.r === k ? ' on' : ''}" href="#/${base}?r=${k}${k === 'bulan' ? '&b=' + Rg.b : ''}${k === 'khusus' ? '&a=' + Rg.a + '&z=' + Rg.z : ''}">${l}</a>`).join('')}
   ${Rg.r === 'bulan' ? `<label class="rgi">Bulan<input type="month" id="rgB" value="${Rg.b}"></label>` : ''}${Rg.r === 'khusus' ? `<label class="rgi">Dari<input type="date" id="rgA" value="${Rg.a}"></label><label class="rgi">Sampai<input type="date" id="rgZ" value="${Rg.z}"></label>` : ''}
   <span class="rgl">${esc(Rg.satu ? Rg.label : Rg.label + ' · ' + Rg.hari + ' hari')}</span></div>`;
 function rgInput(el, base) {
@@ -1589,7 +1653,7 @@ ROUTES['finance/kas'] = (id, q) => {
       <div class="card"><h3>Masuk vs keluar</h3>${legend([[GC.masuk, 'Masuk'], [GC.keluar, 'Keluar']])}${vChart({ labels: E.map(b => b.l), tips: E.map(b => b.t), bars: [{ n: 'Masuk', c: GC.masuk, d: inS }, { n: 'Keluar', c: GC.keluar, d: outS }], w: 440, h: 214, aria: 'Grafik uang masuk dan keluar ' + per })}</div>
     </div>
     <div class="split" style="margin-top:16px"><div>
-      ${lst('kas', {
+      ${lst('kas', { unit: 'catatan',
         rows: list,
         groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['masuk', 'Masuk', e => e.jenis === 'masuk'], ['keluar', 'Keluar', e => e.jenis === 'keluar'], ['pindah', 'Pindah dompet', e => e.jenis === 'pindah']] },
           { def: 'semua', opts: [['semua', 'Semua dompet'], ...ds.map(d => [d.id, d.nama, e => e.dompet === d.id || (e.jenis === 'pindah' && e.ke === d.id)])] }],
@@ -1724,7 +1788,7 @@ ROUTES['operation/setkemasan'] = id => {
   function draw() {
     const kem = [...D.bahan].sort((a, b) => (b.kategori === 'kemasan') - (a.kategori === 'kemasan') || a.nama.localeCompare(b.nama));
     $('#view').innerHTML = head('Operation', 'Set Kemasan', 'Kumpulan kemasan yang selalu dipakai bersama (mis. “Set Dingin” = cup plastik + tutup + sedotan + stiker). Cukup ditambahkan sekali ke resep; harganya dihitung dari harga tiap barang di Bahan.', '<a class="btn pri" href="#/operation/setkemasan/baru">+ Set baru</a>') + `
-    <div class="split"><div>${lst('setkemasan', {
+    <div class="split"><div>${lst('setkemasan', { unit: 'set kemasan',
       rows: D.setkemasan, cari: st => st.nama + ' ' + (st.isi || []).map(r => (byId('bahan', r.bahanId) || {}).nama || '').join(' '), ph: 'Cari set…', sort: ['nama', 1],
       cols: [{ k: 'nama', l: 'Set', v: st => st.nama }, { k: 'isi', l: 'Isi' }, { k: 'harga', l: 'Harga per set', r: 1, v: st => hppSet(st), d0: -1 }, { k: 'pakai', l: 'Dipakai', r: 1, v: st => dipakai(st).length, d0: -1 }],
       row: st => `<tr class="click" data-go="#/operation/setkemasan/${esc(st.id)}"><td><b>${esc(st.nama)}</b></td><td class="mini">${(st.isi || []).map(r => { const b = byId('bahan', r.bahanId); return b ? fQ(dec(r.qty)) + '× ' + esc(b.nama) : ''; }).filter(Boolean).join(', ')}</td><td class="r">${rp(hppSet(st))}</td><td class="r">${dipakai(st).length} menu</td></tr>`,
@@ -1783,7 +1847,7 @@ ROUTES['operation/peralatan'] = id => {
     const ds = dompetList();
     $('#view').innerHTML = head('Operation', 'Peralatan', 'Daftar aset: barang yang dipakai berkali-kali. Harga beli dan biaya servis otomatis tercatat di Finance › Kas.', '<a class="btn pri" href="#/operation/peralatan/baru">+ Peralatan baru</a>') + `
     ${tal.length ? `<div class="box warn" style="margin-bottom:12px"><b>Talangan pemilik belum diganti: ${rp(totTal)}</b> (${tal.length} alat: ${tal.map(a => esc(a.nama)).join(', ')}). Saat Monza membayar, buka alatnya lalu tekan “Sudah diganti”.</div>` : ''}
-    <div class="split"><div>${lst('peralatan', {
+    <div class="split"><div>${lst('peralatan', { unit: 'peralatan',
       rows: arr,
       groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['baik', 'Baik', a => a.kondisi === 'baik'], ['servis', 'Perlu servis', a => a.kondisi === 'servis'], ['rusak', 'Rusak', a => a.kondisi === 'rusak'], ['keluar', 'Dijual / hilang', a => a.kondisi === 'keluar']] },
         { def: 'semua', opts: [['semua', 'Semua cara bayar'], ['talangan', 'Talangan belum diganti', a => tal.includes(a)]] }],
@@ -2089,7 +2153,7 @@ ROUTES['commerce/promo'] = id => {
     const periode = pr => pr.dari || pr.sampai ? (pr.dari ? fDate(pr.dari, 1) : '…') + ' – ' + (pr.sampai ? fDate(pr.sampai, 1) : '…') : 'Kapan saja';
     const habis = pr => pr.sampai && pr.sampai < today();
     $('#view').innerHTML = head('Commerce', 'Promo', 'Bonus untuk deal paket. Promo tidak digabung: bila satu deal memenuhi beberapa promo, hanya promo terbesar yang berlaku. Promo otomatis masuk ke penawaran, event, invoice, dan closing.', '<a class="btn pri" href="#/commerce/promo/baru">+ Promo baru</a>') + `
-    <div class="split"><div>${lst('promo', {
+    <div class="split"><div>${lst('promo', { unit: 'promo',
       rows: arr,
       groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', pr => pr.aktif !== false && !habis(pr)], ['lewat', 'Lewat periode', pr => pr.aktif !== false && habis(pr)], ['non', 'Nonaktif', pr => pr.aktif === false]] }],
       cari: pr => [pr.nama, pr.sumber, pkNama(pr)].join(' '), ph: 'Cari promo…', sort: ['nama', 1],
@@ -2164,7 +2228,7 @@ ROUTES['commerce/klien'] = id => {
     } else {
       const arr = [...D.klien].map(k => ({ k, d: klienData(k) })).sort((a, b) => a.k.nama.localeCompare(b.k.nama));
       left = `${cl.length ? `<div class="box info" style="margin-bottom:12px"><b>${cl.length} nama EO/klien</b> dari event & invoice lama belum ada di daftar (${cl.slice(0, 6).map(c => esc(c.nama)).join(', ')}${cl.length > 6 ? ', …' : ''}). <button class="btn sm" data-a="ambil">Tambahkan semua</button></div>` : ''}
-      ${lst('klien', {
+      ${lst('klien', { unit: 'klien',
         rows: arr, cari: ({ k }) => [k.nama, k.pic, k.telp, k.email, k.ig].join(' '), ph: 'Cari nama, PIC, WA…', sort: ['nama', 1],
         cols: [{ k: 'nama', l: 'Klien / EO', v: x => x.k.nama }, { k: 'pic', l: 'Kontak', v: x => x.k.pic || '' }, { k: 'ev', l: 'Event', r: 1, v: x => x.d.evs.length, d0: -1 }, { k: 'tag', l: 'Total tagihan', r: 1, v: x => x.d.tagihan || null, d0: -1 }, { k: 'sisa', l: 'Sisa', r: 1, v: x => x.d.sisa || null, d0: -1 }, { k: 'akhir', l: 'Event terakhir', v: x => x.d.evs[0] ? x.d.evs[0].tanggal : '', d0: -1 }],
         row: ({ k, d }) => `<tr class="click" data-go="#/commerce/klien/${esc(k.id)}"><td><b>${esc(k.nama)}</b><div class="mini">${esc(JENIS_KL[k.jenis] || '')}</div></td><td>${esc(k.pic || '')}<div class="mini">${esc(k.telp || '')}</div></td><td class="r">${d.evs.length}</td><td class="r">${d.tagihan ? rp(d.tagihan) : '—'}</td><td class="r ${d.sisa ? 'neg' : ''}">${d.sisa ? rp(d.sisa) : '—'}</td><td>${d.evs[0] ? fDate(d.evs[0].tanggal, 1) : '—'}</td></tr>`,
@@ -2387,7 +2451,7 @@ ROUTES['commerce/penawaran'] = (id, q) => {
 function pnList(q) {
   if (q.f) { (LSTATE.penawaran || (LSTATE.penawaran = {})).f1 = q.f; lsSave(); }
   const st = p => p.status || 'draf';
-  $('#view').innerHTML = head('Commerce', 'Penawaran Harga', 'Penawaran sebelum deal: paket (wedding/acara) atau per cup (festival/bazar). Penawaran yang disetujui dijadikan event; untuk paket, invoice dibuat dari event.', '<a class="btn pri" href="#/commerce/penawaran/baru">+ Penawaran baru</a>') + lst('penawaran', {
+  $('#view').innerHTML = head('Commerce', 'Penawaran Harga', 'Penawaran sebelum deal: paket (wedding/acara) atau per cup (festival/bazar). Penawaran yang disetujui dijadikan event; untuk paket, invoice dibuat dari event.', '<a class="btn pri" href="#/commerce/penawaran/baru">+ Penawaran baru</a>') + lst('penawaran', { unit: 'penawaran',
     rows: D.penawaran,
     groups: [{ def: 'semua', opts: [['semua', 'Paket & per cup'], ['paket', 'Paket', p => p.jenis !== 'percup'], ['percup', 'Per cup', p => p.jenis === 'percup']] }, { def: 'semua', opts: [['semua', 'Semua'], ['draf', 'Draf', p => st(p) === 'draf' && !pnLewat(p)], ['dikirim', 'Dikirim', p => st(p) === 'dikirim' && !pnLewat(p)], ['diterima', 'Diterima', p => st(p) === 'diterima'], ['ditolak', 'Ditolak', p => st(p) === 'ditolak'], ['lewat', 'Lewat masa berlaku', p => !!pnLewat(p)]] }],
     cari: p => [p.id, p.eo, p.pic, p.acara, p.lokasi].join(' '), ph: 'Cari nomor, klien, acara…', sort: ['tgl', -1],
