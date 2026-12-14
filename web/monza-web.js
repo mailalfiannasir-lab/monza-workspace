@@ -355,5 +355,8 @@ document.addEventListener('DOMContentLoaded', () => {
   b.onclick = () => atur(!document.body.classList.contains('mzw-laci'));
   tirai.onclick = () => atur(false);
   window.addEventListener('hashchange', () => atur(false));
+  // Tahap lihat saja: semua halaman (termasuk Beranda & Pengaturan) memakai mode "hanya lihat" milik app.js
+  const v = document.getElementById('view');
+  if (v && window.MONZA_LIHAT) new MutationObserver(() => { if (!v.classList.contains('ro')) { v.classList.add('ro'); v.appendChild(document.createComment('lihat')); } }).observe(v, { attributes: true, attributeFilter: ['class'], childList: true });
 });
 })();

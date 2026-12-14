@@ -15,12 +15,15 @@
 #mzwBar span{margin-left:4px;font-size:14px}
 #mzwBar.off{background:#8a5a00}
 #mzwMenu,#mzwTirai{display:none}
+/* tidak berlaku di website */
+[data-g=folder],#view [data-a=bukaRingkas]{display:none!important}
 
 /* ---------- HP & layar sempit ---------- */
 @media (max-width:900px){
-  html,body{height:auto;overflow:visible}
+  /* Yang digulir tetap kotak .main (seperti desktop), bukan halaman: app.js mengembalikan halaman ke atas bila halaman ikut tergulir */
+  html,body{height:100%;overflow:hidden}
   body{display:block;font-size:15px}
-  .main{height:auto;min-height:100vh;overflow:visible;padding-top:56px}
+  .main{height:100vh;height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-top:56px}
   .sb{position:fixed;inset:0 auto 0 0;width:min(300px,86vw);z-index:950;transform:translateX(-102%);transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.18)}
   body.mzw-laci .sb{transform:none}
   #mzwTirai{display:block;position:fixed;inset:0;z-index:940;background:rgba(43,26,20,.35);opacity:0;pointer-events:none;transition:opacity .2s ease}
