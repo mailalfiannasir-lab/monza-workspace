@@ -2,4 +2,4 @@
 
 Tampilan Monza Coffee Workspace untuk browser (laptop & HP). Data **tidak** disimpan di repository ini: website membaca folder data Monza di OneDrive lewat login Microsoft.
 
-Dibangun dari kode sumber Monza Coffee Workspace 18.4.0 (folder `app/` + `web/`) dengan `web/build.py`.
+Dibangun dari kode sumber Monza Coffee Workspace 18.5.0 (folder `app/` + `web/`) dengan `web/build.py`.

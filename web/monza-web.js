@@ -1,4 +1,4 @@
-// Monza Workspace Online V1.1 – versi website (tahap W6: peralihan – bisa dibuka tanpa internet, iPhone memakai website; W5: Pengaturan & Admin bisa disimpan; W4.1: form Invoice rapi di HP; W4: cek closing, HPP, laporan; W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
+// Monza Workspace Online V1.2 – versi website (tahap W6: peralihan – bisa dibuka tanpa internet, iPhone memakai website; W5: Pengaturan & Admin bisa disimpan; W4.1: form Invoice rapi di HP; W4: cek closing, HPP, laporan; W3.1: filter HP; W3: Operation, Commerce & Finance bisa disimpan; Pengaturan lihat saja)
 // Pengganti "pintu" window.monza milik aplikasi desktop (preload.js + main.js) untuk browser.
 // Layar (app/*.html, app.js) dipakai apa adanya; yang berbeda hanya asal data:
 //   desktop  → folder OneDrive di laptop (Electron)
@@ -8,7 +8,7 @@
 'use strict';
 (() => {
 window.MONZA_WEB = true; // app.js: filter & sort ringkas untuk HP (W3.1)
-const VERSI_WEB = 'Online V1.1'; // nama rilis (Des 2026): harga & kerja sama 2027, resep dasar, dana PIC, bagi laba Monza–UPS, file ringkasan widget (sebelumnya Online V1.0 = W6, kode V18.3)
+const VERSI_WEB = 'Online V1.2'; // nama rilis (Des 2026): harga & kerja sama 2027, resep dasar, dana PIC, bagi laba Monza–UPS, file ringkasan widget (sebelumnya Online V1.0 = W6, kode V18.3)
 const CLIENT_ID = '66b0fb81-0a13-4e69-87b8-b8c94c04b9b9'; // aplikasi Microsoft "Monza Workspace iPhone" (alamat balik …/monza-workspace/ ditambah 14 Des 2026)
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const SCOPE = 'Files.ReadWrite offline_access';
@@ -22,15 +22,15 @@ const PERAN = { admin: ['cf', 'op', 'adm'], commerce: ['cf'], operation: ['op'] 
 // ---------- Aturan data (salinan main.js) ----------
 const COLS = {
   events: { dir: 'commerce/events', zona: 'cf' }, paket: { dir: 'commerce/paket', zona: 'cf' }, klien: { dir: 'commerce/klien', zona: 'cf' },
-  penawaran: { dir: 'commerce/penawaran', zona: 'cf' }, promo: { dir: 'commerce/promo', zona: 'cf' },
+  penawaran: { dir: 'commerce/penawaran', zona: 'cf' }, promo: { dir: 'commerce/promo', zona: 'cf' }, duta: { dir: 'commerce/duta', zona: 'cf' },
   bahan: { dir: 'operation/bahan', zona: 'op' }, menu: { dir: 'operation/menu', zona: 'op' }, closing: { dir: 'operation/closing', zona: 'op' },
   setkemasan: { dir: 'operation/setkemasan', zona: 'op' }, peralatan: { dir: 'operation/peralatan', zona: 'op' }, persiapan: { dir: 'operation/persiapan', zona: 'op' },
   kas: { dir: 'finance/kas', zona: 'cf' }, hargajual: { dir: 'finance/hargajual', zona: 'cf' }, invoices: { dir: 'finance/invoices', key: r => r.no, zona: 'cf' }
 };
 const WIDGET_REL = 'Ringkasan Widget/Monza Widget.json'; // Online V1.1
 const PROFIL = 'pengaturan/profil.json', AKUN = 'pengaturan/akun.json', MIGRASI = 'pengaturan/migrasi-v14.json';
-const DOCS = { kas: 'finance/dompet.json' };
-const DOCS_ZONA = { kas: 'cf' };
+const DOCS = { kas: 'finance/dompet.json', aturan: 'commerce/aturan.json' };
+const DOCS_ZONA = { kas: 'cf', aturan: 'cf' };
 const DIRS = new Set(Object.values(COLS).map(c => c.dir));
 const FILES = new Set([PROFIL, AKUN, MIGRASI, ...Object.values(DOCS)]);
 const safeId = id => String(id || 'tanpa-nomor').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 120);
@@ -343,7 +343,7 @@ async function kirimAntrean() {
 }
 function panelAntrean() {
   const L = ANTRE; if (!L.length) return segarkan(true);
-  const LBL = { 'doc:profil': 'Data Monza', events: 'event', paket: 'paket', klien: 'klien', penawaran: 'penawaran', promo: 'promo', bahan: 'bahan', menu: 'menu', closing: 'closing', setkemasan: 'set kemasan', peralatan: 'peralatan', persiapan: 'persiapan bahan', kas: 'catatan kas', hargajual: 'harga jual', invoices: 'invoice', 'doc:kas': 'dompet Kas' };
+  const LBL = { 'doc:profil': 'Data Monza', events: 'event', paket: 'paket', klien: 'klien', penawaran: 'penawaran', promo: 'promo', bahan: 'bahan', menu: 'menu', closing: 'closing', setkemasan: 'set kemasan', peralatan: 'peralatan', persiapan: 'persiapan bahan', kas: 'catatan kas', hargajual: 'harga jual', invoices: 'invoice', 'doc:kas': 'dompet Kas', 'doc:aturan': 'aturan harga & kerja sama', duta: 'duta' };
   const nm = q => { const d = q.out || (q.lama || {}); return (d.nama || d.no || d.ket || q.id || '').toString(); };
   const g = layar(`<h1>Antrean ubahan</h1>
     <p class="lead">Ubahan yang dibuat di browser ini tetapi belum tersimpan di OneDrive.</p>

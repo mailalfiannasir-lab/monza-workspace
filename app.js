@@ -32,12 +32,12 @@ const sumv = o => Object.values(o || {}).reduce((a, b) => a + (+b || 0), 0);
 const sign = n => n < 0 ? 'neg' : n > 0 ? 'pos' : '';
 
 // ---------- Data ----------
-const COLS = ['events', 'paket', 'bahan', 'menu', 'closing', 'invoices', 'setkemasan', 'peralatan', 'kas', 'klien', 'penawaran', 'promo', 'hargajual', 'persiapan'];
+const COLS = ['events', 'paket', 'bahan', 'menu', 'closing', 'invoices', 'setkemasan', 'peralatan', 'kas', 'klien', 'penawaran', 'promo', 'hargajual', 'persiapan', 'duta'];
 const D = {}; COLS.forEach(c => D[c] = []);
-let CONF = [], PROF = { data: null, rev: 0 }, INFO = {}, KASDOC = { data: null, rev: 0 }, PERM = [];
+let CONF = [], PROF = { data: null, rev: 0 }, INFO = {}, KASDOC = { data: null, rev: 0 }, ATURDOC = { data: null, rev: 0 }, PERM = [];
 // ---------- V14: peran & zona data ----------
 // cf = Commerce & Finance (Najmul), op = Operation (Alfian), adm = Pengaturan; Admin boleh semuanya.
-const ZONA = { events: 'cf', paket: 'cf', klien: 'cf', penawaran: 'cf', promo: 'cf', invoices: 'cf', kas: 'cf', hargajual: 'cf', bahan: 'op', menu: 'op', closing: 'op', setkemasan: 'op', peralatan: 'op', persiapan: 'op' };
+const ZONA = { events: 'cf', paket: 'cf', klien: 'cf', penawaran: 'cf', promo: 'cf', invoices: 'cf', kas: 'cf', hargajual: 'cf', bahan: 'op', menu: 'op', closing: 'op', setkemasan: 'op', peralatan: 'op', persiapan: 'op', duta: 'cf' };
 const PERAN_ZONA = { admin: ['cf', 'op', 'adm'], commerce: ['cf'], operation: ['op'] };
 const PERAN_NAMA = { admin: 'Admin (semua menu)', commerce: 'Commerce & Finance', operation: 'Operation' };
 const ZONA_NAMA = { cf: 'Commerce & Finance', op: 'Operation', adm: 'Pengaturan' };
@@ -56,6 +56,7 @@ async function loadAll() {
   PERM = rs.filter(r => r.error === 'perm').map(r => r.path);
   PROF = await api.getProfil();
   KASDOC = await api.getDoc('kas');
+  try { ATURDOC = await api.getDoc('aturan'); } catch (e) { ATURDOC = { data: null, rev: 0 }; } // Online V1.2: aturan harga & kerja sama pindah ke Commerce
   // V14: harga jual menu disimpan di Finance (finance/hargajual); dipasang ke data menu agar semua hitungan tetap sama
   D.menu.forEach(m => { const h = D.hargajual.find(x => x.id === m.id); if (h) m.harga = h.harga; });
   jejakCek();
@@ -64,8 +65,18 @@ async function loadAll() {
 async function put(col, rec, isNew) {
   if (!bolehCol(col)) return { ok: false, code: 'denied' };
   const r = await api.save(col, rec, { isNew, expectRev: isNew ? 0 : (rec._rev || 0) });
-  if (r.ok) { const i = D[col].findIndex(x => keyOf(col, x) === keyOf(col, r.rec)); if (i >= 0) D[col][i] = r.rec; else D[col].push(r.rec); iphoneJadwal(); }
+  if (r.ok) { const i = D[col].findIndex(x => keyOf(col, x) === keyOf(col, r.rec)); if (i >= 0) D[col][i] = r.rec; else D[col].push(r.rec); iphoneJadwal(); if (col === 'invoices') await kunciDariInvoice(r.rec); }
   return r;
+}
+async function kunciDariInvoice(inv) { // Online V1.2: begitu DP masuk, tanggal DP & dasar komisi referral/duta dikunci di event (tambahan pax sesudahnya tidak menambah komisi)
+  try {
+    const ev = D.events.find(e => e.invoiceNo === inv.no || (inv.eventId && e.id === inv.eventId));
+    if (!ev || !ev.mitra || ev.mitra.cara === 'reseller' || ev.mitra.dpTgl || !bolehCol('events')) return;
+    const dp = dpInfo(inv); if (!dp || !dp.tgl) return;
+    const m = { ...ev.mitra, dpTgl: dp.tgl }; if (!num(m.dasar)) m.dasar = String(invTot(inv));
+    const r = await api.save('events', { ...ev, mitra: m }, { isNew: false, expectRev: ev._rev || 0 });
+    if (r.ok) { const i = D.events.findIndex(x => x.id === ev.id); if (i >= 0) D.events[i] = r.rec; }
+  } catch (e) {}
 }
 async function del(col, rec) {
   if (!bolehCol(col)) return { ok: false, code: 'denied' };
@@ -126,8 +137,8 @@ const hitKomp = T => hitPaket({ komposisi: komposisiOf(T), harga: T.harga });
 const kompTxt = K => kompBersih(K).map(k => k.cup + ' ' + ((byId('menu', k.menuId) || {}).nama || '?')).join(', ');
 // Online V1.1: aturan harga 2027 (Pengaturan › Aturan harga & kerja sama) – zona, komisi mitra, honor barista, bagi laba, S&K
 const SNK_2027 = ['DP minimal 50% untuk mengunci tanggal. DP tidak dapat dikembalikan.', 'Pelunasan paling lambat H-14 (14 hari sebelum tanggal acara).', 'Jadwal ulang gratis satu kali bila diberi tahu paling lambat 14 hari sebelum acara dan tanggal baru tersedia.', 'Tambahan pax paling lambat H-7, tergantung ketersediaan bahan.', 'Bila Monza membatalkan (sakit, force majeure), DP dikembalikan penuh atau tanggal dipindah.', 'Tim tiba sekitar 1 jam sebelum jam layanan; klien memberi akses ke lokasi.', 'Monza boleh memakai foto acara untuk promosi, kecuali klien keberatan.'];
-const ATUR_DEF = { zona: [{ id: 'kbgr', nama: 'Kota Bogor', selisih: '-150000', transport: '200000' }, { id: 'std', nama: 'Standar', selisih: '0', transport: '450000' }, { id: 'bks', nama: 'Bekasi', selisih: '200000', transport: '650000' }], zonaBaru: 'std', resellerPct: '10', referralPct: '7', honor: '175000', porsiMonza: '50', sewaMaxPct: '30', bagiMaxPct: '15', snk: SNK_2027, snkMulai: '2027-01-01' };
-const atur = () => { const a = (PROF.data && PROF.data.aturan) || {}; return { ...ATUR_DEF, ...a, zona: Array.isArray(a.zona) && a.zona.length ? a.zona : ATUR_DEF.zona, snk: Array.isArray(a.snk) && a.snk.length ? a.snk : ATUR_DEF.snk }; };
+const ATUR_DEF = { zona: [{ id: 'kbgr', nama: 'Kota Bogor', selisih: '-150000', transport: '200000' }, { id: 'std', nama: 'Standar', selisih: '0', transport: '450000' }, { id: 'bks', nama: 'Bekasi', selisih: '200000', transport: '650000' }], zonaBaru: 'std', resellerPct: '10', referralPct: '7', dutaPct: '7', dpPct: '50', bayarHari: '7', honor: '175000', porsiMonza: '50', sewaMaxPct: '30', bagiMaxPct: '15', snk: SNK_2027, snkMulai: '2027-01-01' };
+const atur = () => { const a = (ATURDOC.data && ATURDOC.data.aturan) || (PROF.data && PROF.data.aturan) || {}; return { ...ATUR_DEF, ...a, zona: Array.isArray(a.zona) && a.zona.length ? a.zona : ATUR_DEF.zona, snk: Array.isArray(a.snk) && a.snk.length ? a.snk : ATUR_DEF.snk }; };
 const zonaOf = T => T && T.zonaId ? atur().zona.find(z => z.id === T.zonaId) || null : null;
 const zonaSel = val => `<select data-f="zonaId"><option value="">— tanpa zona (harga diisi manual) —</option>${atur().zona.map(z => opt(z.id, z.nama + (numS(z.selisih) ? ' (' + (numS(z.selisih) > 0 ? '+' : '−') + rp(Math.abs(numS(z.selisih))).replace('Rp ', 'Rp') + ')' : ''), val === z.id)).join('')}</select>`;
 function terapkanZona(T) { // harga = harga paket + selisih zona; perkiraan transport = transport zona
@@ -607,7 +618,7 @@ ROUTES['beranda'] = () => {
       ${pnBuka.length ? `<a class="box info" style="text-decoration:none" href="#/commerce/penawaran">${pnBuka.length} penawaran belum diputuskan →</a>` : ''}
       ${tal.length ? `<a class="box warn" style="text-decoration:none" href="#/operation/peralatan">Talangan pemilik belum diganti: <b>${rp(tal.reduce((a, x) => a + num(x.harga), 0))}</b></a>` : ''}
       ${(() => { const km = D.events.filter(e => e.jenis === 'paket').map(e => ({ e, ks: komisiStatus(e) })).filter(x => x.ks && x.ks.st === 'siap'), bl = D.events.filter(bagiLabaPerlu), pc = D.events.filter(picBelumBeres); // Online V1.1
-        return (km.length ? `<a class="box warn" style="text-decoration:none" href="#/commerce/event/${esc(km[0].e.id)}">Fee/komisi mitra siap dibayar: <b>${km.length} event · ${rp(km.reduce((a, x) => a + x.ks.km.n, 0))}</b> →</a>` : '')
+        return (km.length ? `<a class="box warn" style="text-decoration:none" href="#/commerce/event/${esc(km[0].e.id)}">Fee/komisi mitra siap dibayar: <b>${km.length} event · ${rp(km.reduce((a, x) => a + x.ks.km.n, 0))}</b>${km.some(x => x.ks.km.cara === 'duta') ? ' · termasuk Duta Monza' : ''}${km.some(x => x.ks.telat) ? ' · ada yang lewat batas H+7' : ''} →</a>` : '')
           + (bl.length ? `<a class="box warn" style="text-decoration:none" href="#/commerce/event/${esc(bl[0].id)}">Bagi laba ke UPS belum dicatat: <b>${bl.length} event</b> →</a>` : '')
           + (pc.length ? `<a class="box warn" style="text-decoration:none" href="#/commerce/event/${esc(pc[0].id)}">Sisa/kekurangan dana PIC belum diselesaikan: <b>${pc.length} event</b> →</a>` : ''); })()}
     </article>
@@ -786,7 +797,7 @@ function vEventForm(id, q = {}) {
     if (f.startsWith('bagiLaba.')) { const e2 = $('#blsum'); if (e2) e2.innerHTML = blSum(F); return; }
     if (f.startsWith('komposisi.')) { const ks = $('#kompst'); if (ks) ks.innerHTML = kompStatus(F); side(); return; }
     if (f.startsWith('estBiaya.') || f === 'sewaBooth' || f === 'bagiHasil') { side(); return; }
-    if (F.jenis === 'paket' && (['harga', 'sumberDeal', 'tglDeal', 'promoOff', 'promoAlt'].includes(f) || f.startsWith('items.'))) { setPromo(F); if (f === 'promoOff' || f === 'promoAlt') keep(); else { const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(F); side(); } }
+    if (F.jenis === 'paket' && (['harga', 'sumberDeal', 'tglDeal', 'konsultasiAwal', 'promoOff', 'promoAlt'].includes(f) || f.startsWith('items.'))) { setPromo(F); if (f === 'promoOff' || f === 'promoAlt') keep(); else { const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(F); side(); } }
   };
   V.act = async (a, b) => {
     if (kompEstAct(F, a, b)) { dirty = true; const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; return; }
@@ -808,6 +819,7 @@ function vEventForm(id, q = {}) {
       if (F.tanggalSelesai && F.tanggalSelesai < F.tanggal) { toast('Tanggal selesai tidak boleh sebelum tanggal event.', 1); return; }
       if (F.jenis !== 'paket') { F.promoId = ''; F.promoOff = false; delete F.komposisi; F.items = []; delete F.mitra; delete F.duaSesi; delete F.sesi; delete F.zonaId; delete F.promoAlt; }
       else { mitraBersih(F); sesiBersih(F); if (!F.zonaId) delete F.zonaId; if (!F.promoAlt) delete F.promoAlt; }
+      { const me = F.jenis === 'paket' ? mitraCek(F) : ''; if (me) { toast(me, 1); return; } if (F.jenis === 'paket') kunciKomisi(F); }
       picBersih(F); blBersih(F); if (!F.mitra) delete F.mitraBayar;
       if (F.jenis === 'paket' || !bagiPct(F)) delete F.bagiHasil; else F.bagiHasil = String(F.bagiHasil).trim();
       if (F.jenis === 'paket') delete F.targetCup; else { const tc = {}; for (const k in (F.targetCup || {})) if (num(F.targetCup[k])) tc[k] = String(num(F.targetCup[k])); if (Object.keys(tc).length) F.targetCup = tc; else delete F.targetCup; }
@@ -1474,6 +1486,7 @@ window.addEventListener('message', async e => {
     else if (d.old && d.old !== d.no && ev.invoiceNo === d.old) { ev.invoiceNo = d.no; ch = true; }
     if (ch) { const r = await put('events', clone(ev), false); if (r.ok) toast('Invoice ' + d.no + ' tertaut ke event ' + ev.nama + '.'); else saveErr(r, 'Event'); }
   }
+  { const iv = D.invoices.find(x => x.no === d.no); if (iv) await kunciDariInvoice(iv); } // Online V1.2: DP masuk → kunci tanggal DP & dasar komisi referral/duta
   renderSide();
 });
 
@@ -2032,12 +2045,17 @@ function promoNilai(pr, harga, pk) { // nilai promo dalam rupiah (untuk memilih 
   return { rp: pot, cup: 0, pot, perCup: 0 };
 }
 const dasarHarga = T => num(T.harga) + (T.items || []).reduce((s, it) => s + (num(it.q) || 1) * numS(it.h), 0);
+const plusBulan = (s, n) => { const [y, m, d] = s.split('-').map(Number), dt = new Date(y, m - 1 + n, d); if (dt.getDate() !== d) dt.setDate(0); return ymd(dt); };
+const pakaiKode = T => !!(T && T.mitra && T.mitra.cara === 'duta' && normKode(T.mitra.kode));
+// Online V1.2: promo khusus kode Duta – deal paling lambat N bulan sejak tanggal konsultasi pertama
+const kodePromoOk = (T, pr) => pakaiKode(T) && !!T.konsultasiAwal && (T.tglDeal || T.tgl || today()) <= plusBulan(T.konsultasiAwal, num(pr.bulanKode) || 1);
 function promoCocok(T) {
   const t = T.tglDeal || T.tgl || today(), pk = byId('paket', T.paketId), base = dasarHarga(T);
   return D.promo.filter(pr => pr.aktif !== false
     && (!(pr.paketIds || []).length || (pr.paketIds || []).includes(T.paketId))
     && (!normNm(pr.sumber) || normNm(T.sumberDeal).includes(normNm(pr.sumber)))
-    && (!pr.dari || t >= pr.dari) && (!pr.sampai || t <= pr.sampai))
+    && (!pr.dari || t >= pr.dari) && (!pr.sampai || t <= pr.sampai)
+    && (!pr.untukKode || kodePromoOk(T, pr)))
     .map(pr => ({ pr, v: promoNilai(pr, base, pk) })).sort((a, b) => b.v.rp - a.v.rp || b.v.cup - a.v.cup);
 }
 function setPromo(T) { if (T.jenis === 'percup') { T.promoId = ''; return []; } const c = promoCocok(T); T.promoId = T.promoOff ? '' : (c[0] ? c[0].pr.id : ''); return c; }
@@ -2078,11 +2096,29 @@ function bonusPakai(komp, cup) { // sebar cup bonus sesuai komposisi (event atau
 }
 // ---------- Online V1.1: mitra/referral, dua sesi, dana PIC, bagi laba Monza–UPS ----------
 const CARA_MITRA = { reseller: 'Reseller (mitra membayar Monza, fee)', referral: 'Referral (klien membayar Monza, komisi)' };
-const pctMitra = cara => dec(atur()[cara === 'reseller' ? 'resellerPct' : 'referralPct']);
+const pctMitra = cara => dec(atur()[cara === 'reseller' ? 'resellerPct' : cara === 'duta' ? 'dutaPct' : 'referralPct']);
 function komisiInfo(T, dasar) { // fee/komisi mitra = % × total tagihan paket (bonus promo Rp 0 tidak menambah dasar)
-  const m = T && T.mitra; if (!m || !m.klienId) return null;
-  const k = byId('klien', m.klienId), p = dec(m.pct); if (!p) return null;
-  return { nama: k ? k.nama : (m.nama || '?'), cara: m.cara === 'reseller' ? 'reseller' : 'referral', pct: p, dasar: Math.max(0, dasar || 0), n: Math.round(Math.max(0, dasar || 0) * p / 100) };
+  const m = T && T.mitra; if (!m || !(m.klienId || m.kode)) return null;
+  const p = dec(m.pct); if (!p) return null;
+  const cara = m.cara === 'duta' ? 'duta' : m.cara === 'reseller' ? 'reseller' : 'referral';
+  const dk = cara !== 'reseller' && num(m.dasar) ? num(m.dasar) : Math.max(0, dasar || 0); // Online V1.2: referral/duta – dasar dikunci saat DP masuk
+  let nama;
+  if (cara === 'duta') { const d = byId('duta', m.dutaId) || dutaByKode(m.kode); nama = d ? d.nama : (m.nama || '?'); }
+  else { const k = byId('klien', m.klienId); nama = k ? k.nama : (m.nama || '?'); }
+  return { nama, cara, kode: cara === 'duta' ? normKode(m.kode) : '', pct: p, dasar: dk, n: Math.round(dk * p / 100) };
+}
+const normKode = x => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const dutaByKode = k => { const n = normKode(k); return n ? D.duta.find(d => normKode(d.kode) === n) : null; };
+function dpInfo(inv) { // tanggal DP: pembayaran yang membuat total terbayar mencapai dpPct% tagihan
+  if (!inv || inv.batal) return null; const tot = invTot(inv); if (!(tot > 0)) return null;
+  const need = tot * (dec(atur().dpPct) || 50) / 100; let acc = 0;
+  for (const p of [...(inv.pays || [])].sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')))) { acc += num(p.n); if (acc >= need - 0.5) return { tgl: p.t || '' }; }
+  return null;
+}
+function kunciKomisi(T) { // referral/duta: simpan tanggal DP & dasar komisi begitu DP masuk (tambahan pax sesudahnya tidak menambah komisi)
+  const m = T.mitra; if (!m || m.cara === 'reseller' || m.dpTgl) return;
+  const dp = dpInfo(evInvoice(T)); if (!dp || !dp.tgl) return;
+  m.dpTgl = dp.tgl; if (!num(m.dasar)) m.dasar = String(komisiDasar(T));
 }
 const komisiDasar = ev => { const inv = evInvoice(ev); return inv ? (inv.batal ? 0 : invTot(inv)) : linesTot(dealLines(ev)); };
 function komisiStatus(ev) { // sudah / siap / tunggu / batal
@@ -2091,7 +2127,11 @@ function komisiStatus(ev) { // sudah / siap / tunggu / batal
   if (ev.mitraBayar && ev.mitraBayar.tgl) return { km, st: 'sudah' };
   if (st === 'batal' || (inv && inv.batal)) return { km, st: 'batal' };
   const lunas = !!inv && invTot(inv) > 0 && invPaid(inv) >= invTot(inv);
-  return { km, st: (st === 'ditutup' || st === 'closing') && lunas ? 'siap' : 'tunggu', lunas };
+  if (km.cara === 'reseller') return { km, st: (st === 'ditutup' || st === 'closing') && lunas ? 'siap' : 'tunggu', lunas };
+  // Online V1.2: referral & Duta Monza – dibayar setelah DP masuk, paling lambat H+7 sesudah DP
+  const dp = ev.mitra.dpTgl ? { tgl: ev.mitra.dpTgl } : dpInfo(inv);
+  const batas = dp && dp.tgl ? plusHari(dp.tgl, num(atur().bayarHari) || 7) : '';
+  return { km, st: dp ? 'siap' : 'tunggu', lunas, dp: dp ? dp.tgl : '', batas, telat: !!batas && batas < today() };
 }
 const sesiTxt = T => T && T.duaSesi && Array.isArray(T.sesi) && T.sesi.some(x => (x.nama || '').trim()) ? ' – dua sesi (' + T.sesi.map(x => (x.nama || '').trim()).filter(Boolean).join(' & ') + ')' : '';
 const sesiDetail = T => T && T.duaSesi && Array.isArray(T.sesi) ? T.sesi.filter(x => (x.nama || '').trim() || x.jam || num(x.pax)).map(x => [(x.nama || 'Sesi').trim(), x.jam, num(x.pax) ? num(x.pax) + ' pax' : ''].filter(Boolean).join(' ')).join(' · ') : '';
@@ -2103,19 +2143,67 @@ function sesiFs(T, dis = '') {
     <p class="hint" style="margin:0">Klien membayar jumlah pax, bukan jumlah sesi. Sesi tampil di baris paket penawaran &amp; invoice.</p></fieldset>`;
 }
 const sesiBersih = T => { if (!T.duaSesi) { delete T.duaSesi; delete T.sesi; } else T.sesi = (T.sesi || []).map(x => ({ nama: (x.nama || '').trim(), jam: x.jam || '', pax: String(num(x.pax) || '') })); };
+function dutaBentrok(T, d) { // kode tidak boleh dipakai untuk acara duta sendiri atau pasangannya (keluarga lain boleh)
+  if (!d) return '';
+  const nm = [d.nama, d.pasangan].map(normNm).filter(x => x.length >= 3), dig = x => String(x || '').replace(/\D/g, '').slice(-9);
+  const orang = [T.eo, T.pic].map(normNm).filter(Boolean), acara = [T.nama, T.acara].map(normNm).filter(Boolean);
+  for (const n of nm) { if (orang.includes(n) || acara.some(a => a.includes(n))) return 'Kode ini milik duta “' + d.nama + '”: tidak boleh dipakai untuk acara duta sendiri atau pasangannya (nama klien/acara cocok dengan “' + n + '”).'; }
+  const t = dig(T.telp); if (t.length >= 8 && [d.wa, d.pasanganWa].some(w => dig(w) === t)) return 'Kode ini milik duta “' + d.nama + '”: nomor WA klien sama dengan nomor duta/pasangannya, jadi tidak boleh dipakai.';
+  return '';
+}
+function mitraCek(T) { // pesan galat bila isian kode/mitra belum boleh disimpan
+  const m = T.mitra; if (!m || m.cara !== 'duta') return '';
+  const kode = normKode(m.kode); if (!kode) return '';
+  const d = dutaByKode(kode); if (!d) return 'Kode “' + m.kode + '” belum terdaftar di Commerce › Duta Monza.';
+  if (d.aktif === false && m.dutaId !== d.id) return 'Duta “' + d.nama + '” sedang tidak aktif, kodenya tidak bisa dipakai untuk event baru.';
+  const b = dutaBentrok(T, d); if (b) return b;
+  if (!T.konsultasiAwal) return 'Isi tanggal konsultasi pertama (tanggal chat WhatsApp pertama klien) agar promo kode & batas 1 bulan terhitung.';
+  return '';
+}
+function dutaInfoHtml(T) {
+  const m = T.mitra || {}, kode = normKode(m.kode); if (!kode) return '<div class="mini">Isi kode dari klien (mis. ANI7). Satu event hanya boleh satu kode; kode yang tercatat pertama dipakai.</div>';
+  const d = dutaByKode(kode); if (!d) return `<div class="box warn">Kode “${esc(kode)}” belum terdaftar. Daftarkan dulu di <a href="#/commerce/duta">Duta Monza</a>.</div>`;
+  const b = dutaBentrok(T, d);
+  return `<div class="box ${b || d.aktif === false ? 'warn' : 'ok'}">Duta: <b>${esc(d.nama)}</b>${d.aktif === false ? ' (tidak aktif)' : ''}. ${b ? esc(b) : 'Komisi ' + fQ(pctMitra('duta')) + '% dibayar setelah DP ' + fQ(dec(atur().dpPct) || 50) + '% masuk, paling lambat H+' + (num(atur().bayarHari) || 7) + ' sesudah DP.'}</div>`;
+}
 function mitraFs(T, dis = '') {
-  const m = T.mitra || {}, A = atur();
-  return `<fieldset${dis}><legend>Mitra / referral (opsional)</legend>
-    <div class="f3"><label>Mitra (dari daftar Klien/EO)<select data-f="mitra.klienId"><option value="">— tanpa mitra —</option>${[...D.klien].sort((a, b) => a.nama.localeCompare(b.nama)).map(k => opt(k.id, k.nama, m.klienId === k.id)).join('')}</select></label>
-    ${m.klienId ? `<label>Cara kerja sama<select data-f="mitra.cara">${Object.entries(CARA_MITRA).map(([k, v]) => opt(k, v, (m.cara || 'referral') === k)).join('')}</select></label><label>Fee / komisi (%)${inp('mitra.pct', m.pct || '', 'inputmode="decimal"')}</label>` : ''}</div>
-    <p class="hint" style="margin:0">Reseller (mis. Rupa): fee ${fQ(dec(A.resellerPct))}%. Referral: komisi ${fQ(dec(A.referralPct))}%. Dasar = total tagihan paket termasuk tambahan pax (bonus promo tidak dihitung). Dibayar setelah acara selesai dan paket lunas; tidak dibayar bila acara batal. Dihitung sebagai biaya event sebelum laba dibagi. Harga ke klien tetap harga umum.</p></fieldset>`;
+  const m = T.mitra || {}, A = atur(), duta = m.cara === 'duta', mode = duta ? 'duta' : (m.klienId || m.mode === 'mitra') ? 'mitra' : '';
+  const kunci = duta && m.kodeTgl && !isAdmin() ? ' disabled' : '';
+  return `<fieldset${dis}><legend>Mitra / Duta Monza (opsional)</legend>
+    <label>Asal klien<select data-f="mitra.mode"${kunci}><option value="">— tanpa mitra / kode —</option><option value="mitra"${mode === 'mitra' ? ' selected' : ''}>Mitra (EO/WO) – reseller atau referral</option><option value="duta"${mode === 'duta' ? ' selected' : ''}>Memakai kode Duta Monza</option></select></label>
+    ${mode === 'mitra' ? `<div class="f3"><label>Mitra (dari daftar Klien/EO)<select data-f="mitra.klienId"><option value="">— pilih —</option>${[...D.klien].sort((a, b) => a.nama.localeCompare(b.nama)).map(k => opt(k.id, k.nama, m.klienId === k.id)).join('')}</select></label>
+    ${m.klienId ? `<label>Cara kerja sama<select data-f="mitra.cara">${Object.entries(CARA_MITRA).map(([k, v]) => opt(k, v, (m.cara || 'referral') === k)).join('')}</select></label><label>Fee / komisi (%)${inp('mitra.pct', m.pct || '', 'inputmode="decimal"')}</label>` : ''}</div>` : ''}
+    ${duta ? `<div class="f3"><label>Kode Duta${inp('mitra.kode', m.kode || '', 'autocapitalize="characters" placeholder="mis. ANI7"' + kunci)}</label><label>Tanggal konsultasi pertama${inp('konsultasiAwal', T.konsultasiAwal || '', 'type="date"')}</label><label>Komisi (%)${inp('mitra.pct', m.pct || '', 'inputmode="decimal"')}</label></div>
+    <div id="dutaInfo">${dutaInfoHtml(T)}</div>${kunci ? '<div class="mini">Kode sudah tercatat, hanya Admin yang bisa mengubahnya (satu event satu kode).</div>' : ''}` : ''}
+    ${mode && (duta || m.klienId) && (m.cara || 'referral') !== 'reseller' ? `<label>Dasar komisi (Rp) <span class="mini">(kosong = total tagihan; terkunci otomatis saat DP masuk dan disimpan)</span>${inRp('mitra.dasar', m.dasar || '', 'placeholder="otomatis"')}</label>` : ''}
+    <p class="hint" style="margin:0">Reseller (mis. Rupa): fee ${fQ(dec(A.resellerPct))}%, dibayar setelah acara selesai dan paket lunas. Referral mitra: ${fQ(dec(A.referralPct))}% dan Duta Monza: ${fQ(dec(A.dutaPct))}%, dibayar setelah DP ${fQ(dec(A.dpPct) || 50)}% masuk (paling lambat H+${num(A.bayarHari) || 7}). Dasar = total tagihan paket saat DP; tambahan pax sesudah DP tidak menambah komisi, dan komisi yang sudah dibayar tidak ditarik bila klien batal. Bonus promo tidak dihitung. Harga ke klien tetap harga umum.</p></fieldset>`;
 }
 function mitraInput(T, f) { // true bila perlu gambar ulang
-  if (f === 'mitra.klienId') { if (!T.mitra.klienId) { delete T.mitra; return true; } if (!T.mitra.cara) T.mitra.cara = 'referral'; if (!dec(T.mitra.pct)) T.mitra.pct = String(pctMitra(T.mitra.cara)); return true; }
+  if (f === 'mitra.mode') {
+    const v = T.mitra && T.mitra.mode; T.mitra = T.mitra || {};
+    if (!v) { delete T.mitra; setPromo(T); return true; }
+    if (v === 'duta') { T.mitra = { cara: 'duta', mode: 'duta', kode: '', pct: String(pctMitra('duta')) }; setPromo(T); return true; }
+    T.mitra = { cara: 'referral', mode: 'mitra', klienId: '', pct: '' }; setPromo(T); return true;
+  }
+  if (f === 'mitra.kode') { // tidak digambar ulang agar kolom tidak kehilangan fokus
+    const d = dutaByKode(T.mitra.kode); T.mitra.dutaId = d ? d.id : ''; if (d) T.mitra.nama = d.nama; setPromo(T);
+    const e = $('#dutaInfo'); if (e) e.innerHTML = dutaInfoHtml(T); const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(T); return false;
+  }
+  if (f === 'mitra.klienId') { if (!T.mitra.klienId) { T.mitra = { cara: 'referral', mode: 'mitra', klienId: '', pct: '' }; return true; } if (!T.mitra.cara || T.mitra.cara === 'duta') T.mitra.cara = 'referral'; if (!dec(T.mitra.pct)) T.mitra.pct = String(pctMitra(T.mitra.cara)); return true; }
   if (f === 'mitra.cara') { T.mitra.pct = String(pctMitra(T.mitra.cara)); return true; }
   return false;
 }
-const mitraBersih = T => { if (!T.mitra || !T.mitra.klienId) { delete T.mitra; return; } const k = byId('klien', T.mitra.klienId); T.mitra = { klienId: T.mitra.klienId, nama: k ? k.nama : (T.mitra.nama || ''), cara: T.mitra.cara === 'reseller' ? 'reseller' : 'referral', pct: String(dec(T.mitra.pct) || pctMitra(T.mitra.cara)) }; };
+const mitraBersih = T => {
+  const m = T.mitra; if (!m) { delete T.mitra; return; }
+  const ekstra = { ...(num(m.dasar) ? { dasar: String(num(m.dasar)) } : {}), ...(m.dpTgl ? { dpTgl: m.dpTgl } : {}) };
+  if (m.cara === 'duta') {
+    const kode = normKode(m.kode); if (!kode) { delete T.mitra; return; }
+    const d = dutaByKode(kode);
+    T.mitra = { cara: 'duta', kode, dutaId: d ? d.id : (m.dutaId || ''), nama: d ? d.nama : (m.nama || ''), pct: String(dec(m.pct) || pctMitra('duta')), kodeTgl: m.kodeTgl || today(), ...ekstra }; return;
+  }
+  if (!m.klienId) { delete T.mitra; return; }
+  const k = byId('klien', m.klienId); T.mitra = { klienId: m.klienId, nama: k ? k.nama : (m.nama || ''), cara: m.cara === 'reseller' ? 'reseller' : 'referral', pct: String(dec(m.pct) || pctMitra(m.cara)), ...(m.cara === 'reseller' ? {} : ekstra) };
+};
 // Dana PIC: Monza menalangi biaya event, transfer ke PIC UPS (bahan baku) & PIC Operation Monza (transport, kemasan, peralatan)
 const PIC_NAMA = { ups: 'PIC UPS', monza: 'PIC Operation Monza' };
 const PIC_UNTUK = { ups: 'belanja bahan baku', monza: 'transport, kemasan & peralatan' };
@@ -2177,12 +2265,14 @@ function picBersih(T) {
 }
 function komisiCard(F) {
   const ks = komisiStatus(F); if (!ks) return '';
-  const { km, st } = ks, ro = !boleh('cf');
-  return `<div class="card"><h3>${km.cara === 'reseller' ? 'Fee reseller' : 'Komisi referral'}</h3><div class="sum"><div><span>${esc(km.nama)} · ${fQ(km.pct)}%</span><b>${rp(km.n)}</b></div><div class="sub"><span>Dasar: total tagihan paket</span><span>${rp(km.dasar)}</span></div></div>
+  const { km, st } = ks, ro = !boleh('cf'), dp = km.cara !== 'reseller';
+  const judul = km.cara === 'reseller' ? 'Fee reseller' : km.cara === 'duta' ? 'Komisi Duta Monza' : 'Komisi referral';
+  const bayarBox = ro ? '' : `<div class="row" style="margin-top:8px"><input type="date" id="mtTgl" value="${today()}" style="width:auto" aria-label="Tanggal bayar komisi"><select id="mtDompet" style="width:auto" aria-label="Dibayar dari">${dompetList().map(x => opt(x.id, x.nama, x.id === 'bca')).join('')}</select><button class="btn sm pri" data-a="mtbayar">Catat komisi dibayar</button></div>`;
+  return `<div class="card"><h3>${judul}</h3><div class="sum"><div><span>${esc(km.nama)}${km.kode ? ' · kode ' + esc(km.kode) : ''} · ${fQ(km.pct)}%</span><b>${rp(km.n)}</b></div><div class="sub"><span>Dasar: total tagihan paket${dp ? ' saat DP' : ''}</span><span>${rp(km.dasar)}</span></div></div>
     ${st === 'sudah' ? `<div class="box ok" style="margin-top:8px">Sudah dibayar ${fDate(F.mitraBayar.tgl, 1)} · ${esc(dompetNama(F.mitraBayar.dompet))} · ${rp(num(F.mitraBayar.n))}${ro ? '' : ' <button class="btn sm ghost" data-a="mtbatal">Batalkan catatan</button>'}</div>`
-    : st === 'batal' ? '<div class="box info" style="margin-top:8px">Acara batal – komisi tidak dibayar (kecuali diputuskan lain).</div>'
-    : st === 'siap' ? `<div class="box warn" style="margin-top:8px">Siap dibayar: acara selesai dan paket lunas.</div>${ro ? '' : `<div class="row" style="margin-top:8px"><input type="date" id="mtTgl" value="${today()}" style="width:auto" aria-label="Tanggal bayar komisi"><select id="mtDompet" style="width:auto" aria-label="Dibayar dari">${dompetList().map(x => opt(x.id, x.nama, x.id === 'bca')).join('')}</select><button class="btn sm pri" data-a="mtbayar">Catat komisi dibayar</button></div>`}`
-    : `<p class="hint" style="margin:8px 0 0">Dibayar setelah acara selesai dan paket lunas${ks.lunas ? '' : ' (invoice belum lunas)'}.</p>`}</div>`;
+    : st === 'batal' ? '<div class="box info" style="margin-top:8px">Acara batal sebelum komisi dibayar – komisi tidak dibayar (kecuali diputuskan lain).</div>'
+    : st === 'siap' ? (dp ? `<div class="box ${ks.telat ? 'bad' : 'warn'}" style="margin-top:8px">Siap dibayar: DP masuk ${fDate(ks.dp, 1)}. Bayar paling lambat <b>${fDate(ks.batas, 1)}</b>${ks.telat ? ' – sudah lewat batas!' : ''}.</div>` : '<div class="box warn" style="margin-top:8px">Siap dibayar: acara selesai dan paket lunas.</div>') + bayarBox
+    : `<p class="hint" style="margin:8px 0 0">${dp ? 'Dibayar setelah DP ' + fQ(dec(atur().dpPct) || 50) + '% masuk (paling lambat H+' + (num(atur().bayarHari) || 7) + ').' : 'Dibayar setelah acara selesai dan paket lunas' + (ks.lunas ? '' : ' (invoice belum lunas)') + '.'}</p>`}</div>`;
 }
 function blSum(F) {
   const b = bagiLabaHit(F); if (!b) return '';
@@ -2380,7 +2470,7 @@ function kompEstBersih(T) { if (kompKhusus(T)) T.komposisi = kompBersih(T.kompos
 function promoBox(T) {
   const c = promoCocok(T), P = promoOf(T);
   if (!c.length && !P) return `<div class="box info">Tidak ada promo yang cocok untuk paket, sumber deal, dan tanggal deal ini.</div>`;
-  return `<div class="box ${P ? 'ok' : 'info'}">${P ? `Promo berlaku: <b>${esc(P.pr.nama)}</b> – ${esc(promoTxt(P.pr))}${P.v.rp ? ' (senilai ' + rp(P.v.rp) + ')' : ''}.` : 'Promo tidak dipakai.'}${c.length > 1 ? `<div class="mini">Promo lain yang juga cocok (tidak digabung, hanya yang terbesar berlaku): ${c.slice(1).map(x => esc(x.pr.nama)).join(', ')}.</div>` : ''}</div>
+  return `<div class="box ${P ? 'ok' : 'info'}">${P ? `Promo berlaku: <b>${esc(P.pr.nama)}</b> – ${esc(promoTxt(P.pr))}${P.v.rp ? ' (senilai ' + rp(P.v.rp) + ')' : ''}.${P.pr.untukKode ? ' Khusus kode Duta: deal + DP sampai ' + fDate(plusBulan(T.konsultasiAwal, num(P.pr.bulanKode) || 1)) + '.' : ''}` : 'Promo tidak dipakai.'}${c.length > 1 ? `<div class="mini">Promo lain yang juga cocok (tidak digabung, hanya yang terbesar berlaku): ${c.slice(1).map(x => esc(x.pr.nama)).join(', ')}.</div>` : ''}</div>
     ${P && P.pr.bentuk === 'cup' && num(P.pr.alt4oz) ? `<label class="chk" style="margin-top:6px"><input type="checkbox" data-f="promoAlt"${T.promoAlt ? ' checked' : ''}> Ganti bonus menjadi ${num(P.pr.alt4oz)} cup 4 oz (khusus acara non-wedding)</label>` : ''}
     <label class="chk" style="margin-top:6px"><input type="checkbox" data-f="promoOff"${T.promoOff ? ' checked' : ''}> Tanpa promo</label>`;
 }
@@ -2423,6 +2513,8 @@ ROUTES['commerce/promo'] = id => {
         ${D.paket.length ? `<div class="f2">${D.paket.map(p => `<label class="chk"><input type="checkbox" data-pk="${esc(p.id)}"${F.paketIds.includes(p.id) ? ' checked' : ''}> ${esc(p.nama)}</label>`).join('')}</div>` : '<p class="hint">Belum ada paket.</p>'}</div>
       <label>Syarat sumber deal (kosongkan = deal dari mana saja)${inp('sumber', F.sumber, 'list="dl-sumber" placeholder="mis. Wedding Showcase"')}</label>${sumberList()}
       <div class="f2"><label>Deal mulai tanggal${inp('dari', F.dari, 'type="date"')}</label><label>Deal sampai tanggal${inp('sampai', F.sampai, 'type="date"')}</label></div>
+      <label class="chk"><input type="checkbox" data-f="untukKode"${F.untukKode ? ' checked' : ''}> Khusus klien yang memakai kode Duta Monza (kondisi 2 promo booking awal)</label>
+      ${F.untukKode ? `<label>Batas deal + DP: berapa bulan sejak konsultasi pertama${inp('bulanKode', F.bulanKode || '1', 'data-t="int" inputmode="numeric"')}</label><p class="hint" style="margin:0">Tanpa kode: buat promo terpisah dengan tanggal deal 1 Jan–28 Feb 2027 (kondisi 1). Promo kode berlaku sepanjang rentang tanggal di atas.</p>` : ''}
       <label class="chk"><input type="checkbox" data-f="aktif"${F.aktif !== false ? ' checked' : ''}> Promo aktif</label>
       <label>Catatan${inp('catatan', F.catatan)}</label>
       <p class="hint">Sumber deal dicocokkan dengan kolom “Sumber deal” di penawaran/event (cukup mengandung kata yang sama, huruf besar-kecil diabaikan). Nilai promo gratis pax dihitung dari harga paket per pax, untuk menentukan promo terbesar.</p>
@@ -2434,10 +2526,12 @@ ROUTES['commerce/promo'] = id => {
     if (el.dataset.pk) { const i = el.dataset.pk; F.paketIds = el.checked ? [...new Set([...F.paketIds, i])] : F.paketIds.filter(x => x !== i); dirty = true; return; }
     if (!el.dataset.f || !F) return; bindVal(el);
     if (el.dataset.f === 'bentuk') { F.nilai = ''; const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; }
+    if (el.dataset.f === 'untukKode') { const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; }
   };
   V.act = async (a, b) => {
     if (a === 'save') {
       if (!F.nama.trim()) { toast('Isi nama promo dulu.', 1); return; }
+      if (!F.untukKode) { delete F.untukKode; delete F.bulanKode; } else F.bulanKode = String(num(F.bulanKode) || 1);
       if (F.bentuk !== 'bonus' && !(F.bentuk === 'persen' ? dec(F.nilai) : num(F.nilai))) { toast('Isi nilai promo.', 1); return; }
       if (F.bentuk !== 'cup') delete F.alt4oz; if (F.bentuk !== 'bonus') delete F.isiBonus;
       if (F.dari && F.sampai && F.sampai < F.dari) { toast('Tanggal sampai sebelum tanggal mulai.', 1); return; }
@@ -2658,7 +2752,7 @@ ROUTES['commerce/penawaran'] = (id, q) => {
     if (f === 'duaSesi') { redraw(); return; }
     if (f === 'paketId') { const p = byId('paket', F.paketId); if (zonaOf(F)) terapkanZona(F); else if (p && !num(F.harga)) F.harga = String(num(p.harga) || ''); F.komposisi = []; }
     if (f.startsWith('komposisi.')) { const ks = $('#kompst'); if (ks) ks.innerHTML = kompStatus(F); }
-    if (['paketId', 'harga', 'sumberDeal', 'tgl', 'promoOff', 'promoAlt'].includes(f) || f.startsWith('items.')) { setPromo(F); if (f === 'paketId' || f === 'promoOff' || f === 'promoAlt') redraw(); else { const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(F); } }
+    if (['paketId', 'harga', 'sumberDeal', 'tgl', 'konsultasiAwal', 'promoOff', 'promoAlt'].includes(f) || f.startsWith('items.')) { setPromo(F); if (f === 'paketId' || f === 'promoOff' || f === 'promoAlt') redraw(); else { const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(F); } }
     calc();
   };
   function redraw() { const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; }
@@ -2670,6 +2764,7 @@ ROUTES['commerce/penawaran'] = (id, q) => {
       if (!num(F.sewaBooth)) delete F.sewaBooth; if (!bagiPct(F)) delete F.bagiHasil; else F.bagiHasil = String(F.bagiHasil).trim();
       delete F.mitra; delete F.duaSesi; delete F.sesi; delete F.zonaId; delete F.promoAlt;
     } else { delete F.menuIds; delete F.targetCup; delete F.sewaBooth; delete F.bagiHasil; F.jenis = 'paket'; mitraBersih(F); sesiBersih(F); if (!F.zonaId) delete F.zonaId; if (!F.promoAlt) delete F.promoAlt; }
+    { const me = F.jenis === 'paket' ? mitraCek(F) : ''; if (me) { toast(me, 1); return false; } }
     kompEstBersih(F); kebutBersih(F);
     const isNew = !ex && !F.id; if (isNew) F.id = nextPnId(F.tgl);
     let r = await put('penawaran', F, isNew || !F._rev);
@@ -2698,7 +2793,7 @@ ROUTES['commerce/penawaran'] = (id, q) => {
       if (dirty && !(await simpan())) return;
       if (F.klienId === '' && F.eo && klienByNama(F.eo)) F.klienId = klienByNama(F.eo).id;
       const ev = F.jenis === 'percup' ? { id: nextEvId(F.tglEv), jenis: 'percup', nama: F.acara || ('Acara ' + (F.eo || '')), tanggal: F.tglEv, lokasi: F.lokasi, status: 'konfirmasi', catatan: F.catatan || '', klienId: F.klienId || '', eo: F.eo, pic: F.pic, telp: F.telp, paketId: '', harga: '', items: [], invoiceNo: '', sewaBooth: F.sewaBooth || '', menuIds: clone(F.menuIds || []), tglDeal: F.tgl, sumberDeal: F.sumberDeal || '', promoId: '', promoOff: false, penawaranId: F.id, estBiaya: clone(F.estBiaya || []), ...(bagiPct(F) ? { bagiHasil: F.bagiHasil } : {}), ...(Object.keys(F.targetCup || {}).length ? { targetCup: clone(F.targetCup) } : {}), ...(F.cadangan ? { cadangan: F.cadangan } : {}), ...(F.bahanEdit ? { bahanEdit: clone(F.bahanEdit) } : {}) }
-        : { id: nextEvId(F.tglEv), jenis: 'paket', nama: F.acara || ('Acara ' + (F.eo || '')), tanggal: F.tglEv, lokasi: F.lokasi, status: 'konfirmasi', catatan: F.catatan || '', klienId: F.klienId || '', eo: F.eo, pic: F.pic, telp: F.telp, paketId: F.paketId, harga: F.harga, items: clone(F.items || []), invoiceNo: '', sewaBooth: '', menuIds: [], sumberDeal: F.sumberDeal || '', tglDeal: F.tgl, promoId: F.promoId || '', promoOff: !!F.promoOff, penawaranId: F.id, estBiaya: clone(F.estBiaya || []), ...(F.cadangan ? { cadangan: F.cadangan } : {}), ...(F.bahanEdit ? { bahanEdit: clone(F.bahanEdit) } : {}), ...(kompKhusus(F) ? { komposisi: kompBersih(F.komposisi) } : {}), ...(F.zonaId ? { zonaId: F.zonaId } : {}), ...(F.mitra ? { mitra: clone(F.mitra) } : {}), ...(F.duaSesi ? { duaSesi: true, sesi: clone(F.sesi || []) } : {}), ...(F.promoAlt ? { promoAlt: true } : {}) };
+        : { id: nextEvId(F.tglEv), jenis: 'paket', nama: F.acara || ('Acara ' + (F.eo || '')), tanggal: F.tglEv, lokasi: F.lokasi, status: 'konfirmasi', catatan: F.catatan || '', klienId: F.klienId || '', eo: F.eo, pic: F.pic, telp: F.telp, paketId: F.paketId, harga: F.harga, items: clone(F.items || []), invoiceNo: '', sewaBooth: '', menuIds: [], sumberDeal: F.sumberDeal || '', tglDeal: F.tgl, promoId: F.promoId || '', promoOff: !!F.promoOff, penawaranId: F.id, estBiaya: clone(F.estBiaya || []), ...(F.cadangan ? { cadangan: F.cadangan } : {}), ...(F.bahanEdit ? { bahanEdit: clone(F.bahanEdit) } : {}), ...(kompKhusus(F) ? { komposisi: kompBersih(F.komposisi) } : {}), ...(F.zonaId ? { zonaId: F.zonaId } : {}), ...(F.mitra ? { mitra: clone(F.mitra) } : {}), ...(F.duaSesi ? { duaSesi: true, sesi: clone(F.sesi || []) } : {}), ...(F.promoAlt ? { promoAlt: true } : {}), ...(F.konsultasiAwal ? { konsultasiAwal: F.konsultasiAwal } : {}) };
       let r = await put('events', ev, true);
       if (!r.ok && r.code === 'exists') { await loadAll(); ev.id = nextEvId(F.tglEv); r = await put('events', ev, true); }
       if (!r.ok) { saveErr(r, 'Event'); return; }
@@ -3225,12 +3320,126 @@ ROUTES['alur'] = () => {
   $('#view').className = 'full';
   $('#view').innerHTML = `<div class="bar" style="padding:10px 32px;justify-content:flex-start;gap:16px"><span class="crumb">Sistem › Alur Aplikasi</span><span class="mini">Flowchart alur kerja aplikasi ini – ikut diperbarui di setiap versi baru.</span></div><iframe class="inv-frame" id="alurf" src="flowchart.html" title="Alur Aplikasi"></iframe>`;
 };
+// ---------- Online V1.2: Aturan harga & kerja sama (pindah dari Pengaturan ke Commerce; Najmul boleh mengelola) ----------
+ROUTES['commerce/aturan'] = () => {
+  F = { aturan: clone(atur()) }; F.aturan.snkTeks = F.aturan.snk.join('\n');
+  const rev0 = ATURDOC.rev || 0;
+  draw();
+  function draw() {
+    $('#view').innerHTML = head('Commerce', 'Aturan Harga &amp; Kerja Sama', 'Zona harga, fee/komisi mitra &amp; Duta Monza, honor, bagi laba, dan syarat &amp; ketentuan. Dikelola Commerce.') + `<div style="max-width:880px">
+    <fieldset><legend>Aturan harga &amp; kerja sama (2027)</legend>
+      <p class="hint" style="margin:0">Dipakai di event &amp; penawaran paket: harga all-in = harga paket (zona Standar) + selisih zona; perkiraan transport ikut zona. Juga fee/komisi mitra, honor barista pengganti, porsi bagi laba Monza–UPS, patokan festival, serta syarat &amp; ketentuan di penawaran dan invoice.</p>
+      <div class="mini" style="font-weight:700">Zona harga</div>
+      <div class="lines">${F.aturan.zona.map((z, i) => `<div class="ln" style="grid-template-columns:minmax(0,1fr) 130px 130px 40px"><label>Nama zona${inp('aturan.zona.' + i + '.nama', z.nama, 'placeholder="mis. Kota Bogor"')}</label><label>Selisih harga (Rp)${inp('aturan.zona.' + i + '.selisih', z.selisih, 'inputmode="numeric" placeholder="-150000"')}</label><label>Transport (Rp)${inRp('aturan.zona.' + i + '.transport', z.transport)}</label><button class="btn x" data-a="rmz" data-i="${i}" aria-label="Hapus zona">×</button></div>`).join('')}</div>
+      <div class="row"><button class="btn sm" data-a="addz">+ Zona</button><label style="display:flex;gap:6px;align-items:center;margin-left:auto">Zona bawaan data baru<select data-f="aturan.zonaBaru"><option value="">— tanpa zona —</option>${F.aturan.zona.map(z => opt(z.id, z.nama, F.aturan.zonaBaru === z.id)).join('')}</select></label></div>
+      <p class="hint" style="margin:0">Selisih harga boleh minus (diskon), mis. <b>-150000</b> untuk Kota Bogor.</p>
+      <div class="f3"><label>Fee reseller (%)${inp('aturan.resellerPct', F.aturan.resellerPct, 'inputmode="decimal"')}</label><label>Komisi referral (%)${inp('aturan.referralPct', F.aturan.referralPct, 'inputmode="decimal"')}</label><label>Honor barista per slot (Rp)${inRp('aturan.honor', F.aturan.honor)}</label></div>
+      <div class="f3"><label>Komisi Duta Monza (%)${inp('aturan.dutaPct', F.aturan.dutaPct, 'inputmode="decimal"')}</label><label>DP minimum untuk komisi referral/duta (%)${inp('aturan.dpPct', F.aturan.dpPct, 'inputmode="decimal"')}</label><label>Batas bayar komisi (hari setelah DP)${inp('aturan.bayarHari', F.aturan.bayarHari, 'inputmode="numeric"')}</label></div>
+      <div class="f3"><label>Porsi laba Monza (%)${inp('aturan.porsiMonza', F.aturan.porsiMonza, 'inputmode="decimal"')}</label><label>Sewa booth festival maks. (% omzet)${inp('aturan.sewaMaxPct', F.aturan.sewaMaxPct, 'inputmode="decimal"')}</label><label>Bagi hasil panitia maks. (%)${inp('aturan.bagiMaxPct', F.aturan.bagiMaxPct, 'inputmode="decimal"')}</label></div>
+      <label>Syarat &amp; ketentuan (satu baris = satu butir)<textarea data-f="aturan.snkTeks" style="min-height:150px">${esc(F.aturan.snkTeks)}</textarea></label>
+      <label>Berlaku untuk penawaran &amp; invoice bertanggal mulai${inp('aturan.snkMulai', F.aturan.snkMulai, 'type="date"')}</label>
+      <p class="hint" style="margin:0">Penawaran &amp; invoice sebelum tanggal ini tetap memakai syarat lama (pelunasan H-14, DP tidak dapat dikembalikan).</p>
+      <div class="row"><span class="sp"></span><button class="btn pri" data-a="simpan">Simpan aturan</button></div>
+    </fieldset>
+    </div>`;
+  }
+  V.act = async (a, b) => {
+    if (a === 'addz') { F.aturan.zona.push({ id: uid('ZN'), nama: '', selisih: '0', transport: '' }); dirty = true; const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; return; }
+    if (a === 'rmz') { F.aturan.zona.splice(+b.dataset.i, 1); dirty = true; const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; return; }
+    if (a === 'simpan') {
+      const A = F.aturan, pc = v => String(dec(v) || 0);
+      const zona = (A.zona || []).filter(z => (z.nama || '').trim()).map(z => ({ id: z.id || uid('ZN'), nama: z.nama.trim(), selisih: String(numS(z.selisih)), transport: String(num(z.transport) || '') }));
+      const aturan = { zona, zonaBaru: zona.some(z => z.id === A.zonaBaru) ? A.zonaBaru : '', resellerPct: pc(A.resellerPct), referralPct: pc(A.referralPct), dutaPct: pc(A.dutaPct), dpPct: pc(A.dpPct) === '0' ? '50' : pc(A.dpPct), bayarHari: String(num(A.bayarHari) || 7), honor: String(num(A.honor) || ''), porsiMonza: pc(A.porsiMonza), sewaMaxPct: pc(A.sewaMaxPct), bagiMaxPct: pc(A.bagiMaxPct), snk: String(A.snkTeks || '').split('\n').map(x => x.trim()).filter(Boolean), snkMulai: A.snkMulai || '' };
+      const r = await api.setDoc('aturan', { aturan }, rev0);
+      if (!r || !r.ok) { saveErr(r || {}, 'Aturan harga'); await loadAll(); dirty = false; rerender(); return; }
+      ATURDOC = await api.getDoc('aturan'); dirty = false; toast('Aturan harga & kerja sama tersimpan.'); rerender();
+    }
+  };
+  V.onData = () => { if (!dirty) rerender(); };
+};
+
+// ---------- Online V1.2: Duta Monza (kode promosi di sosmed) ----------
+const dutaTerkait = (d, m) => !!(m && m.cara === 'duta' && (m.dutaId === d.id || (normKode(d.kode) && normKode(m.kode) === normKode(d.kode))));
+function dutaData(d) {
+  const evs = D.events.filter(e => dutaTerkait(d, e.mitra)).sort((a, b) => String(b.tanggal || '').localeCompare(String(a.tanggal || '')));
+  const pns = D.penawaran.filter(p => dutaTerkait(d, p.mitra)).sort((a, b) => String(b.tgl || '').localeCompare(String(a.tgl || '')));
+  const deal = evs.filter(e => evState(e) !== 'batal'), kom = { sudah: 0, siap: 0, tunggu: 0 };
+  deal.forEach(e => { const ks = komisiStatus(e); if (ks && kom[ks.st] != null) kom[ks.st] += ks.km.n; });
+  return { evs, pns, deal, kom, tagihan: deal.reduce((a, e) => a + komisiDasar(e), 0), belum: kom.siap + kom.tunggu };
+}
+const monzaWaNo = () => { let n = String((PROF.data && PROF.data.wa) || PDEF.wa).replace(/\D/g, ''); if (n.startsWith('0')) n = '62' + n.slice(1); return n; };
+function qrUrl(teks, px = 480) { // gambar QR (PNG) dibuat di browser, tanpa internet
+  const q = qrcode(0, 'M'); q.addData(teks); q.make();
+  const n = q.getModuleCount(), m = 4, cell = Math.max(2, Math.floor(px / (n + 2 * m))), c = document.createElement('canvas'); c.width = c.height = cell * (n + 2 * m);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect((k + m) * cell, (r + m) * cell, cell, cell);
+  return c.toDataURL('image/png');
+}
+const dutaLink = d => 'https://wa.me/' + monzaWaNo() + '?text=' + encodeURIComponent('Halo Monza Coffee, saya mau tanya paket coffee booth. Kode Duta: ' + normKode(d.kode));
+ROUTES['commerce/duta'] = id => {
+  const ex = id && id !== 'baru' ? byId('duta', id) : null;
+  if (id && id !== 'baru' && !ex) { go('#/commerce/duta'); return; }
+  const editing = id === 'baru' || !!ex;
+  F = editing ? (ex ? clone(ex) : { id: '', nama: '', kode: '', wa: '', pasangan: '', pasanganWa: '', rekening: '', aktif: true, catatan: '' }) : null;
+  draw();
+  function draw() {
+    let left;
+    if (ex) {
+      const d = dutaData(ex);
+      left = `<div class="g3" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div class="card kpi"><span>Calon klien (penawaran)</span><b>${d.pns.length}</b></div><div class="card kpi"><span>Deal (event)</span><b>${d.deal.length}</b></div><div class="card kpi"><span>Komisi belum dibayar</span><b class="${d.belum ? 'neg' : ''}">${rp(d.belum)}</b></div><div class="card kpi"><span>Komisi sudah dibayar</span><b>${rp(d.kom.sudah)}</b></div></div>
+      <div class="card" style="margin-top:12px"><h3>Tautan WhatsApp berkode</h3><p class="hint" style="margin:0 0 8px;word-break:break-all">${esc(dutaLink(ex))}</p><div class="row"><button class="btn sm pri" data-a="dutawa">Salin tautan</button><button class="btn sm" data-a="dutaqr">Unduh QR (PNG)</button></div><img id="dutaQr" alt="QR tautan WhatsApp duta ${esc(normKode(ex.kode))}" src="${qrUrl(dutaLink(ex))}" style="width:160px;height:160px;margin-top:10px;border:1px solid var(--line);border-radius:8px;background:#fff"><p class="hint" style="margin:8px 0 0">Duta menaruh tautan atau QR ini di bio/story/poster. Klien yang klik langsung membuka chat Monza dengan kode terisi; tanggal chat pertama dicatat Najmul sebagai tanggal konsultasi pertama.</p></div>
+      <h2 style="margin-top:16px">Event dari kode ini</h2>${d.evs.length ? `<table class="tbl"><tbody>${d.evs.map(e => { const ks = komisiStatus(e); return `<tr class="click" data-go="#/commerce/event/${esc(e.id)}"><td>${fDate(e.tanggal, 1)}</td><td><b>${esc(e.nama)}</b><div class="mini">${esc(e.id)} · ${esc(e.eo || '')}</div></td><td class="r">${rp(komisiDasar(e))}</td><td>${ks ? (ks.st === 'sudah' ? '<span class="chip ok">Komisi dibayar</span>' : ks.st === 'siap' ? `<span class="chip ${ks.telat ? 'red' : 'warn'}">Siap dibayar${ks.batas ? ' · maks ' + fDate(ks.batas, 1) : ''}</span>` : ks.st === 'batal' ? '<span class="chip dark">Batal</span>' : '<span class="chip">Menunggu DP</span>') + ' ' + rp(ks.km.n) : ''}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Belum ada event dengan kode ini.</div>'}
+      <h2 style="margin-top:16px">Penawaran dari kode ini</h2>${d.pns.length ? `<table class="tbl"><tbody>${d.pns.map(p => `<tr class="click" data-go="#/commerce/penawaran/${esc(p.id)}"><td>${fDate(p.tgl, 1)}</td><td><b>${esc(p.id)}</b><div class="mini">${esc(p.acara || p.eo || '')}</div></td><td class="r">${pnTotTxt(p)}</td><td>${pnChip(p)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Belum ada penawaran dengan kode ini.</div>'}`;
+    } else {
+      const arr = [...D.duta].map(x => ({ x, d: dutaData(x) })), tot = arr.reduce((a, r) => ({ pn: a.pn + r.d.pns.length, deal: a.deal + r.d.deal.length, belum: a.belum + r.d.belum, sudah: a.sudah + r.d.kom.sudah, tagih: a.tagih + r.d.tagihan }), { pn: 0, deal: 0, belum: 0, sudah: 0, tagih: 0 });
+      const top = arr.filter(r => r.d.deal.length).sort((a, b) => b.d.deal.length - a.d.deal.length || b.d.tagihan - a.d.tagihan)[0];
+      left = `<div class="g3" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div class="card kpi"><span>Duta aktif</span><b>${arr.filter(r => r.x.aktif !== false).length}</b></div><div class="card kpi"><span>Calon klien → deal</span><b>${tot.pn} → ${tot.deal}</b></div><div class="card kpi"><span>Komisi belum dibayar</span><b class="${tot.belum ? 'neg' : ''}">${rp(tot.belum)}</b></div><div class="card kpi"><span>Komisi sudah dibayar</span><b>${rp(tot.sudah)}</b></div></div>
+      ${top ? `<div class="box info" style="margin:12px 0">Duta terbaik: <b>${esc(top.x.nama)}</b> (${top.d.deal.length} deal · ${rp(top.d.tagihan)}).</div>` : ''}
+      ${lst('duta', { unit: 'duta', rows: arr, cari: ({ x }) => [x.nama, x.kode, x.wa].join(' '), ph: 'Cari nama atau kode…', sort: ['nama', 1],
+        cols: [{ k: 'nama', l: 'Duta', v: r => r.x.nama }, { k: 'kode', l: 'Kode', v: r => r.x.kode }, { k: 'pn', l: 'Calon klien', r: 1, v: r => r.d.pns.length, d0: -1 }, { k: 'deal', l: 'Deal', r: 1, v: r => r.d.deal.length, d0: -1 }, { k: 'belum', l: 'Komisi belum dibayar', r: 1, v: r => r.d.belum || null, d0: -1 }, { k: 'sudah', l: 'Sudah dibayar', r: 1, v: r => r.d.kom.sudah || null, d0: -1 }],
+        row: ({ x, d }) => `<tr class="click" data-go="#/commerce/duta/${esc(x.id)}"><td><b>${esc(x.nama)}</b>${x.aktif === false ? ' <span class="chip dark">Tidak aktif</span>' : ''}</td><td><b>${esc(normKode(x.kode))}</b></td><td class="r">${d.pns.length}</td><td class="r">${d.deal.length}</td><td class="r ${d.belum ? 'neg' : ''}">${d.belum ? rp(d.belum) : '—'}</td><td class="r">${d.kom.sudah ? rp(d.kom.sudah) : '—'}</td></tr>`,
+        empty0: '<div class="empty">Belum ada Duta Monza. Tambahkan duta dan kodenya, lalu bagikan tautan WhatsApp berkodenya.</div>' })}`;
+    }
+    $('#view').innerHTML = head('Commerce', ex ? esc(ex.nama) : 'Duta Monza', ex ? 'Kode ' + esc(normKode(ex.kode)) : 'Siapa saja boleh jadi Duta Monza. Duta membagikan kode; klien yang deal memakai kode itu memberi komisi ke duta.', ex ? '<a class="btn" href="#/commerce/duta">Kembali ke daftar</a>' : '<a class="btn pri" href="#/commerce/duta/baru">+ Duta baru</a>') + `
+    <div class="split"><div>${left}</div>
+    <div class="sticky">${editing ? `<div class="grid"><fieldset><legend>${ex ? 'Data duta' : 'Duta baru'}</legend>
+      <label>Nama duta${inp('nama', F.nama)}</label>
+      <div class="f2"><label>Kode (unik, huruf/angka)${inp('kode', F.kode, 'autocapitalize="characters" placeholder="mis. ANI7"')}</label><label>No. WA duta${inp('wa', F.wa, 'inputmode="tel"')}</label></div>
+      <div class="f2"><label>Nama pasangan <span class="mini">(kode tidak boleh dipakai untuk acaranya)</span>${inp('pasangan', F.pasangan || '')}</label><label>No. WA pasangan${inp('pasanganWa', F.pasanganWa || '', 'inputmode="tel"')}</label></div>
+      <label>Rekening / e-wallet untuk komisi${inp('rekening', F.rekening || '', 'placeholder="mis. BCA 1234567 a.n. …"')}</label>
+      <label class="chk"><input type="checkbox" data-f="aktif"${F.aktif !== false ? ' checked' : ''}> Duta aktif</label>
+      <label>Catatan<textarea data-f="catatan">${esc(F.catatan || '')}</textarea></label>
+      <p class="hint" style="margin:0">Aturan: acara duta sendiri dan pasangannya tidak boleh memakai kode; keluarga lain boleh. Satu event satu kode, satu kode boleh dipakai banyak event.</p>
+    </fieldset><div class="row"><button class="btn pri" data-a="save">Simpan</button><a class="btn" href="#/commerce/duta">Tutup</a><span class="sp"></span>${ex ? '<button class="btn danger" data-a="del">Hapus</button>' : ''}</div></div>` : '<div class="card flat"><h3>Dipakai di mana?</h3><p class="hint" style="margin:0">Di Event dan Penawaran, pilih “Memakai kode Duta Monza”, ketik kodenya, dan isi tanggal konsultasi pertama. Komisi duta dibayar setelah DP masuk (maks. H+7) dan ikut tercatat sebagai biaya event.</p></div>'}</div></div>`;
+  }
+  V.act = async (a, b) => {
+    if (a === 'dutaqr') { const l = document.createElement('a'); l.href = qrUrl(dutaLink(ex), 900); l.download = 'QR Duta ' + normKode(ex.kode) + '.png'; document.body.appendChild(l); l.click(); l.remove(); toast('QR diunduh. Tempel di poster atau story duta.'); return; }
+    if (a === 'dutawa') { await api.copy(dutaLink(ex)); toast('Tautan WhatsApp disalin.'); return; }
+    if (a === 'save') {
+      F.kode = normKode(F.kode);
+      if (!F.nama.trim()) { toast('Isi nama duta dulu.', 1); return; }
+      if (F.kode.length < 3) { toast('Kode minimal 3 huruf/angka.', 1); return; }
+      const dup = dutaByKode(F.kode); if (dup && dup.id !== F.id) { toast('Kode ' + F.kode + ' sudah dipakai duta lain (' + dup.nama + ').', 1); return; }
+      const isNew = !ex; if (isNew) F.id = uid('DT');
+      const r = await put('duta', F, isNew);
+      if (!r.ok) { saveErr(r, 'Duta'); if (r.code === 'conflict') { await loadAll(); dirty = false; rerender(); } return; }
+      dirty = false; toast('Duta tersimpan.'); go('#/commerce/duta/' + r.rec.id);
+    }
+    if (a === 'del') {
+      const d = dutaData(ex);
+      if (d.evs.length || d.pns.length) { toast('Duta ini punya ' + d.evs.length + ' event dan ' + d.pns.length + ' penawaran, jadi tidak dihapus. Tandai tidak aktif saja.', 1); return; }
+      if (!sure(b, 'Yakin hapus?')) return; const r = await del('duta', ex); if (!r.ok) { saveErr(r, 'Duta'); return; }
+      dirty = false; toast('Duta dihapus.'); go('#/commerce/duta');
+    }
+  };
+  V.onData = () => { if (!dirty) rerender(); };
+};
+
 // ---------- Pengaturan ----------
 const PDEF = { nama: 'Monza Coffee', alamat: 'Bogor, Indonesia', wa: '+62 851-2336-3060', ig: '@monzacoffee.id', ttd: '', bank: 'BCA', rek: '4970956692', an: 'Najmul Mujahidah', qris: '' }; // sama dengan bawaan modul Invoice V1
 ROUTES['pengaturan'] = () => {
   F = { ...PDEF, ...(PROF.data || {}) };
   F.biayaTpl = clone(biayaTpl());
-  F.aturan = clone(atur()); F.aturan.snkTeks = F.aturan.snk.join('\n'); // Online V1.1
   const rev0 = PROF.rev;
   let AK = null; // V14: daftar akun (Admin)
   if (isAdmin()) api.akunList().then(r => { if (r && r.ok) { AK = r.akun.map(a => ({ ...a, sandi: '' })); const el = $('#akunBox'); if (el) el.innerHTML = akunHtml(); } });
@@ -3286,19 +3495,6 @@ ROUTES['pengaturan'] = () => {
       <div class="lines">${F.biayaTpl.map((b, i) => `<div class="ln" style="grid-template-columns:minmax(0,1fr) 150px 40px"><label>Keterangan${inp('biayaTpl.' + i + '.ket', b.ket, 'placeholder="mis. Transport"')}</label><label>Nominal biasa (Rp)${inRp('biayaTpl.' + i + '.n', b.n)}</label><button class="btn x" data-a="rmt" data-i="${i}" aria-label="Hapus">×</button></div>`).join('') || '<p class="hint" style="margin:0">Template kosong.</p>'}</div>
       <div class="row"><button class="btn sm" data-a="addt">+ Biaya tetap</button><span class="sp"></span><button class="btn pri" data-a="prof">Simpan template</button></div>
     </fieldset>
-    <fieldset><legend>Aturan harga &amp; kerja sama (2027)</legend>
-      <p class="hint" style="margin:0">Dipakai di event &amp; penawaran paket: harga all-in = harga paket (zona Standar) + selisih zona; perkiraan transport ikut zona. Juga fee/komisi mitra, honor barista pengganti, porsi bagi laba Monza–UPS, patokan festival, serta syarat &amp; ketentuan di penawaran dan invoice.</p>
-      <div class="mini" style="font-weight:700">Zona harga</div>
-      <div class="lines">${F.aturan.zona.map((z, i) => `<div class="ln" style="grid-template-columns:minmax(0,1fr) 130px 130px 40px"><label>Nama zona${inp('aturan.zona.' + i + '.nama', z.nama, 'placeholder="mis. Kota Bogor"')}</label><label>Selisih harga (Rp)${inp('aturan.zona.' + i + '.selisih', z.selisih, 'inputmode="numeric" placeholder="-150000"')}</label><label>Transport (Rp)${inRp('aturan.zona.' + i + '.transport', z.transport)}</label><button class="btn x" data-a="rmz" data-i="${i}" aria-label="Hapus zona">×</button></div>`).join('')}</div>
-      <div class="row"><button class="btn sm" data-a="addz">+ Zona</button><label style="display:flex;gap:6px;align-items:center;margin-left:auto">Zona bawaan data baru<select data-f="aturan.zonaBaru"><option value="">— tanpa zona —</option>${F.aturan.zona.map(z => opt(z.id, z.nama, F.aturan.zonaBaru === z.id)).join('')}</select></label></div>
-      <p class="hint" style="margin:0">Selisih harga boleh minus (diskon), mis. <b>-150000</b> untuk Kota Bogor.</p>
-      <div class="f3"><label>Fee reseller (%)${inp('aturan.resellerPct', F.aturan.resellerPct, 'inputmode="decimal"')}</label><label>Komisi referral (%)${inp('aturan.referralPct', F.aturan.referralPct, 'inputmode="decimal"')}</label><label>Honor barista per slot (Rp)${inRp('aturan.honor', F.aturan.honor)}</label></div>
-      <div class="f3"><label>Porsi laba Monza (%)${inp('aturan.porsiMonza', F.aturan.porsiMonza, 'inputmode="decimal"')}</label><label>Sewa booth festival maks. (% omzet)${inp('aturan.sewaMaxPct', F.aturan.sewaMaxPct, 'inputmode="decimal"')}</label><label>Bagi hasil panitia maks. (%)${inp('aturan.bagiMaxPct', F.aturan.bagiMaxPct, 'inputmode="decimal"')}</label></div>
-      <label>Syarat &amp; ketentuan (satu baris = satu butir)<textarea data-f="aturan.snkTeks" style="min-height:150px">${esc(F.aturan.snkTeks)}</textarea></label>
-      <label>Berlaku untuk penawaran &amp; invoice bertanggal mulai${inp('aturan.snkMulai', F.aturan.snkMulai, 'type="date"')}</label>
-      <p class="hint" style="margin:0">Penawaran &amp; invoice sebelum tanggal ini tetap memakai syarat lama (pelunasan H-14, DP tidak dapat dikembalikan).</p>
-      <div class="row"><span class="sp"></span><button class="btn pri" data-a="prof">Simpan aturan</button></div>
-    </fieldset>
     <fieldset><legend>Data Monza Coffee (kop invoice)</legend>
       <label>Nama usaha${inp('nama', F.nama)}</label>
       <div class="f2"><label>Instagram${inp('ig', F.ig)}</label><label>WhatsApp${inp('wa', F.wa, 'inputmode="tel"')}</label></div>
@@ -3353,15 +3549,10 @@ ROUTES['pengaturan'] = () => {
     }
     if (a === 'qrdel') { F.qris = ''; dirty = true; draw(); }
     if (a === 'addt') { F.biayaTpl.push({ ket: '', n: '' }); dirty = true; draw(); }
-    if (a === 'addz') { F.aturan.zona.push({ id: uid('ZN'), nama: '', selisih: '0', transport: '' }); dirty = true; draw(); }
-    if (a === 'rmz') { F.aturan.zona.splice(+b.dataset.i, 1); dirty = true; draw(); }
     if (a === 'rmt') { F.biayaTpl.splice(+b.dataset.i, 1); dirty = true; draw(); }
     if (a === 'prof') {
       const { _rev, _upd, _dev, ...p } = F;
       p.biayaTpl = (F.biayaTpl || []).filter(x => (x.ket || '').trim()).map(x => ({ ket: x.ket.trim(), n: String(num(x.n) || '') }));
-      { const A = F.aturan, pc = v => String(dec(v) || 0); // Online V1.1: aturan harga & kerja sama
-        const zona = (A.zona || []).filter(z => (z.nama || '').trim()).map(z => ({ id: z.id || uid('ZN'), nama: z.nama.trim(), selisih: String(numS(z.selisih)), transport: String(num(z.transport) || '') }));
-        p.aturan = { zona, zonaBaru: zona.some(z => z.id === A.zonaBaru) ? A.zonaBaru : '', resellerPct: pc(A.resellerPct), referralPct: pc(A.referralPct), honor: String(num(A.honor) || ''), porsiMonza: pc(A.porsiMonza), sewaMaxPct: pc(A.sewaMaxPct), bagiMaxPct: pc(A.bagiMaxPct), snk: String(A.snkTeks || '').split('\n').map(x => x.trim()).filter(Boolean), snkMulai: A.snkMulai || '' }; }
       const r = await api.setProfil(p, rev0);
       if (!r.ok) { toast('Data Monza baru saja diubah dari perangkat lain' + (r.current && r.current._dev ? ' (' + r.current._dev + ')' : '') + '. Versi terbaru dimuat — ulangi perubahan lalu simpan lagi.', 1); PROF = await api.getProfil(); dirty = false; rerender(); return; }
       PROF = { data: r.rec, rev: r.rec._rev }; dirty = false; toast('Data Monza & template biaya tersimpan.'); rerender();
@@ -3393,7 +3584,7 @@ function aturZona(k) {
 // Jejak pengubah: file yang terakhir disimpan oleh peran yang bukan pemilik zonanya (atau tanpa login setelah pemindahan V14)
 const JK_LS = 'mz_jejak_ok_v14';
 let JEJAK = [];
-const COL_NAMA = { events: 'Event', paket: 'Paket', klien: 'Klien', penawaran: 'Penawaran', promo: 'Promo', invoices: 'Invoice', kas: 'Catatan kas', hargajual: 'Harga jual', bahan: 'Bahan', menu: 'Menu', closing: 'Closing', setkemasan: 'Set kemasan', peralatan: 'Peralatan', persiapan: 'Persiapan bahan' };
+const COL_NAMA = { events: 'Event', paket: 'Paket', klien: 'Klien', penawaran: 'Penawaran', promo: 'Promo', invoices: 'Invoice', kas: 'Catatan kas', hargajual: 'Harga jual', bahan: 'Bahan', menu: 'Menu', closing: 'Closing', setkemasan: 'Set kemasan', peralatan: 'Peralatan', persiapan: 'Persiapan bahan', duta: 'Duta Monza' };
 function jejakCek() {
   JEJAK = []; if (!MIG) return;
   let ok = {}; try { ok = JSON.parse(localStorage.getItem(JK_LS) || '{}') || {}; } catch (e) {}
@@ -3404,6 +3595,7 @@ function jejakCek() {
   };
   COLS.forEach(c => D[c].forEach(r => cek(`${COL_NAMA[c]} “${c === 'invoices' ? r.no : r.nama || r.id}”`, ZONA[c], r, c + '/' + keyOf(c, r) + '@' + (r._rev || 0))));
   if (KASDOC.data) cek('Data dompet Kas', 'cf', KASDOC.data, 'doc/kas@' + (KASDOC.data._rev || 0));
+  if (ATURDOC.data) cek('Aturan harga & kerja sama', 'cf', ATURDOC.data, 'doc/aturan@' + (ATURDOC.data._rev || 0));
   if (PROF.data) cek('Data Monza (kop invoice)', 'adm', PROF.data, 'doc/profil@' + (PROF.data._rev || 0));
   JEJAK.sort((a, b) => String(b.upd || '').localeCompare(String(a.upd || '')));
 }
