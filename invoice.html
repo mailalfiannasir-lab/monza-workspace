@@ -147,7 +147,7 @@ details>summary{cursor:pointer;font-weight:800;font-size:15px;min-height:28px}
     <p class="hint">Dompet tujuan menentukan ke mana uang DP/pelunasan tercatat di Finance › Kas. "Otomatis": QRIS/GoPay → GoPay, tunai → Kas tunai, lainnya → BCA.</p>
     <p class="hint">Batas pelunasan otomatis H-14 dari tanggal event; boleh diubah.</p>
     <div class="sum" id="sum"></div>
-    <p class="hint">Syarat &amp; ketentuan tetap (pelunasan H-14, DP tidak dapat dikembalikan) otomatis tercetak di invoice.</p>
+    <p class="hint">Syarat &amp; ketentuan otomatis tercetak di invoice: invoice bertanggal mulai 1 Jan 2027 memakai S&amp;K 2027 (diatur di Pengaturan › Aturan harga &amp; kerja sama), sebelumnya syarat lama (pelunasan H-14, DP tidak dapat dikembalikan).</p>
     <label>Catatan tambahan (opsional)<textarea data-k="catatan" placeholder="Catatan khusus untuk EO ini"></textarea></label>
   </fieldset>
   <p class="hint">Data Monza Coffee di kop invoice (kontak, rekening, QRIS) diubah di menu <b>Pengaturan</b>.</p>
@@ -281,7 +281,12 @@ const terbilang=n=>n?(tb(n)+' rupiah').replace(/^./,c=>c.toUpperCase()):'—';
 
 const PDEF={nama:'Monza Coffee',alamat:'Bogor, Indonesia',wa:'+62 851-2336-3060',ig:'@monzacoffee.id',ttd:'',bank:'BCA',rek:'4970956692',an:'Najmul Mujahidah',qris:''};
 let P={...PDEF};
-const mergeP=o=>{for(const k in PDEF){if(o&&o[k])P[k]=String(o[k])}if(!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(P.qris))P.qris=''};
+// Online V1.1: syarat & ketentuan 2027 dari Pengaturan › Aturan harga & kerja sama (invoice bertanggal mulai snkMulai)
+const SNK_LAMA=['Pelunasan paling lambat H-14 (14 hari sebelum tanggal event).','DP yang telah dibayarkan tidak dapat dikembalikan.'];
+const SNK_DEF=['DP minimal 50% untuk mengunci tanggal. DP tidak dapat dikembalikan.','Pelunasan paling lambat H-14 (14 hari sebelum tanggal acara).','Jadwal ulang gratis satu kali bila diberi tahu paling lambat 14 hari sebelum acara dan tanggal baru tersedia.','Tambahan pax paling lambat H-7, tergantung ketersediaan bahan.','Bila Monza membatalkan (sakit, force majeure), DP dikembalikan penuh atau tanggal dipindah.','Tim tiba sekitar 1 jam sebelum jam layanan; klien memberi akses ke lokasi.','Monza boleh memakai foto acara untuk promosi, kecuali klien keberatan.'];
+P.snk=SNK_DEF;P.snkMulai='2027-01-01';
+const mergeP=o=>{for(const k in PDEF){if(o&&o[k])P[k]=String(o[k])}if(!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(P.qris))P.qris='';const A=o&&o.aturan;if(A&&Array.isArray(A.snk)&&A.snk.length)P.snk=A.snk.map(String);if(A&&A.snkMulai)P.snkMulai=String(A.snkMulai)};
+const snkOf=I=>(I.tgl||'')>=P.snkMulai?P.snk:SNK_LAMA;
 const newPay=()=>({k:'',t:today(),n:''});
 const blank=()=>({upd:today(),jns:'WD',no:'',tgl:today(),eo:'',pic:'',telp:'',acara:'',tglEv:'',lokasi:'',items:[{d:'',q:'',h:''}],pays:[{k:'DP Pertama',t:today(),n:''}],metode:'QRIS',jatuh:'',dompet:'',catatan:''});
 const norm=o=>{const x={...blank(),...JSON.parse(JSON.stringify(o||{}))};
@@ -350,7 +355,7 @@ function paper(){
     <tr class="sisa"><td colspan="3">Sisa tagihan</td><td class="r">${I.batal?'Tidak ditagihkan':t?rp(sisa):'—'}</td></tr></tbody></table>
   ${I.batal?`<div class="pp-cat" style="margin:0 0 14px"><b>Acara dibatalkan${I.tglBatal?' pada '+fDate(I.tglBatal):''}.</b> Sesuai syarat &amp; ketentuan, DP yang telah dibayarkan tidak dapat dikembalikan.</div>`:''}
   <div class="pp-end"><div class="pp-terb">Terbilang pembayaran diterima: ${terbilang(pd)}</div>${I.batal?'<div class="pp-stamp">DIBATALKAN</div>':pd?`<div class="pp-stamp">${sisa?'BELUM LUNAS':'LUNAS'}</div>`:''}</div>
-  <div class="pp-sk"><h4>Syarat &amp; ketentuan</h4><ol><li>Pelunasan paling lambat H-14 (14 hari sebelum tanggal event).</li><li>DP yang telah dibayarkan tidak dapat dikembalikan.</li></ol></div>
+  <div class="pp-sk"><h4>Syarat &amp; ketentuan</h4><ol>${snkOf(I).map(x=>`<li>${esc(x)}</li>`).join('')}</ol></div>
   ${I.catatan?`<div class="pp-cat">${esc(I.catatan)}</div>`:''}
   <div class="pp-foot"><div class="pp-pay"><h4>Cara pembayaran</h4><div class="pp-payrow">${P.qris?`<div class="pp-qr"><img src="${P.qris}" alt="QRIS"><span>Scan QRIS</span></div>`:''}<div>${P.rek?`<b>Transfer Bank ${esc(P.bank)}</b><br>No. rek ${esc(P.rek)}<br>a.n. ${esc(P.an)}`:''}${P.qris&&P.rek?'<br><br>':''}${P.qris?'atau bayar lewat QRIS':''}</div></div><div style="margin-top:8px">Terima kasih atas kepercayaannya.</div></div>
     <div class="pp-sign">Hormat kami,<div class="ln">${esc(P.ttd)||esc(P.nama)||'Monza Coffee'}</div></div></div>

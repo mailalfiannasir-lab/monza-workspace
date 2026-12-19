@@ -84,9 +84,19 @@ function saveErr(r, what) {
 // ---------- Hitungan ----------
 const SAT = { gram: 'gram', ml: 'ml', pcs: 'pcs' };
 const hargaSatuan = b => dec(b.beliJumlah) > 0 ? num(b.beliHarga) / dec(b.beliJumlah) : 0;
+// Online V1.1: resep dasar (resep induk, mis. Kopi Susu 1 liter) dipecah otomatis ke menu kemasan (cup 6,5 oz, 4 oz, botol 200 ml)
+const isDasar = m => !!(m && m.jenis === 'dasar');
+function resepEff(m) { // resep per kemasan = bahan dari resep dasar × (isi per kemasan ÷ hasil jadi) + bahan tambahan per kemasan
+  const out = (m.resep || []).filter(r => r.bahanId || r.setId).map(r => ({ ...r }));
+  const d = !isDasar(m) && m.dasarId ? byId('menu', m.dasarId) : null;
+  if (d && isDasar(d)) { const hs = dec(d.hasilMl), k = hs > 0 ? dec(m.isiMl) / hs : 0;
+    if (k) (d.resep || []).filter(r => r.bahanId || r.setId).forEach(r => out.push({ ...(r.setId ? { setId: r.setId } : { bahanId: r.bahanId }), takaran: String(Math.round(dec(r.takaran) * k * 10000) / 10000), dasar: true })); }
+  return out;
+}
+const dasarKurang = m => { if (isDasar(m) || !m.dasarId) return ''; const d = byId('menu', m.dasarId); return !d ? 'resep dasar terhapus' : !dec(d.hasilMl) ? 'hasil jadi resep dasar belum diisi' : !dec(m.isiMl) ? 'isi per kemasan belum diisi' : ''; };
 function hppMenu(m) {
-  let hpp = 0; const kurang = [];
-  (m.resep || []).forEach(r => {
+  let hpp = 0; const kurang = []; { const dk = dasarKurang(m); if (dk) kurang.push(dk); }
+  resepEff(m).forEach(r => {
     if (r.setId) {
       const st = byId('setkemasan', r.setId);
       if (!st) { kurang.push('set terhapus'); return; }
@@ -99,7 +109,7 @@ function hppMenu(m) {
     if (!hargaSatuan(b)) kurang.push(b.nama);
     hpp += dec(r.takaran) * hargaSatuan(b);
   });
-  const ada = (m.resep || []).some(r => r.bahanId || r.setId);
+  const ada = resepEff(m).length > 0;
   return { hpp, ada, lengkap: ada && !kurang.length, kurang };
 }
 function hitPaket(p) {
@@ -114,6 +124,18 @@ const kompKhusus = T => { const pk = byId('paket', T.paketId); return kompBersih
 const komposisiOf = T => kompKhusus(T) ? kompBersih(T.komposisi) : kompBersih((byId('paket', T.paketId) || {}).komposisi);
 const hitKomp = T => hitPaket({ komposisi: komposisiOf(T), harga: T.harga });
 const kompTxt = K => kompBersih(K).map(k => k.cup + ' ' + ((byId('menu', k.menuId) || {}).nama || '?')).join(', ');
+// Online V1.1: aturan harga 2027 (Pengaturan › Aturan harga & kerja sama) – zona, komisi mitra, honor barista, bagi laba, S&K
+const SNK_2027 = ['DP minimal 50% untuk mengunci tanggal. DP tidak dapat dikembalikan.', 'Pelunasan paling lambat H-14 (14 hari sebelum tanggal acara).', 'Jadwal ulang gratis satu kali bila diberi tahu paling lambat 14 hari sebelum acara dan tanggal baru tersedia.', 'Tambahan pax paling lambat H-7, tergantung ketersediaan bahan.', 'Bila Monza membatalkan (sakit, force majeure), DP dikembalikan penuh atau tanggal dipindah.', 'Tim tiba sekitar 1 jam sebelum jam layanan; klien memberi akses ke lokasi.', 'Monza boleh memakai foto acara untuk promosi, kecuali klien keberatan.'];
+const ATUR_DEF = { zona: [{ id: 'kbgr', nama: 'Kota Bogor', selisih: '-150000', transport: '200000' }, { id: 'std', nama: 'Standar', selisih: '0', transport: '450000' }, { id: 'bks', nama: 'Bekasi', selisih: '200000', transport: '650000' }], zonaBaru: 'std', resellerPct: '10', referralPct: '7', honor: '175000', porsiMonza: '50', sewaMaxPct: '30', bagiMaxPct: '15', snk: SNK_2027, snkMulai: '2027-01-01' };
+const atur = () => { const a = (PROF.data && PROF.data.aturan) || {}; return { ...ATUR_DEF, ...a, zona: Array.isArray(a.zona) && a.zona.length ? a.zona : ATUR_DEF.zona, snk: Array.isArray(a.snk) && a.snk.length ? a.snk : ATUR_DEF.snk }; };
+const zonaOf = T => T && T.zonaId ? atur().zona.find(z => z.id === T.zonaId) || null : null;
+const zonaSel = val => `<select data-f="zonaId"><option value="">— tanpa zona (harga diisi manual) —</option>${atur().zona.map(z => opt(z.id, z.nama + (numS(z.selisih) ? ' (' + (numS(z.selisih) > 0 ? '+' : '−') + rp(Math.abs(numS(z.selisih))).replace('Rp ', 'Rp') + ')' : ''), val === z.id)).join('')}</select>`;
+function terapkanZona(T) { // harga = harga paket + selisih zona; perkiraan transport = transport zona
+  const z = zonaOf(T), pk = byId('paket', T.paketId); if (!z) return;
+  if (pk && num(pk.harga)) T.harga = String(num(pk.harga) + numS(z.selisih));
+  T.estBiaya = T.estBiaya || []; const tr = T.estBiaya.find(b => /transport/i.test(b.ket || ''));
+  if (tr) tr.n = String(num(z.transport) || ''); else if (num(z.transport)) T.estBiaya.unshift({ ket: 'Transport', n: String(num(z.transport)) });
+}
 // V7: perkiraan biaya event (transport, es batu, tol, parkir, dll.)
 const biayaTpl = () => { const t = PROF.data && PROF.data.biayaTpl; return Array.isArray(t) ? t : [{ ket: 'Transport', n: '' }]; }; // V8: es batu dihitung di HPP (resep/set kemasan)
 const estDariTpl = () => biayaTpl().filter(b => (b.ket || '').trim()).map(b => ({ ket: b.ket.trim(), n: String(num(b.n) || '') }));
@@ -178,7 +200,8 @@ function evChip(e) { const s = evState(e); return s === 'closing' ? '<span class
 const jenisChip = j => j === 'percup' ? '<span class="chip percup">Per Cup</span>' : '<span class="chip paket">Paket</span>';
 const evInvoice = e => (e.invoiceNo && D.invoices.find(i => i.no === e.invoiceNo)) || D.invoices.find(i => i.eventId === e.id) || null;
 function nextEvId(tgl) { const d = tgl || today(); const pre = 'EV-' + d.slice(2, 4) + d.slice(5, 7) + '-'; const max = D.events.filter(x => (x.id || '').startsWith(pre)).reduce((m, x) => Math.max(m, num(x.id.slice(pre.length))), 0); return pre + pad(max + 1, 3); }
-const menuAktif = () => D.menu.filter(m => m.aktif !== false).sort((a, b) => a.nama.localeCompare(b.nama));
+const menuAktif = () => D.menu.filter(m => m.aktif !== false && !isDasar(m)).sort((a, b) => a.nama.localeCompare(b.nama));
+const menuJual = () => D.menu.filter(m => !isDasar(m)); // Online V1.1: resep dasar tidak dijual langsung
 
 // Closing
 function ctxMenus(cl) {
@@ -191,7 +214,7 @@ function newClosing(ev) {
   const komp = komposisiOf(ev), pakai = {};
   komp.forEach(k => { pakai[k.menuId] = String((num(pakai[k.menuId]) || 0) + num(k.cup)); });
   const P = promoOf(ev); // cup bonus promo ikut tersaji
-  if (P && P.v.cup) Object.entries(bonusPakai(komp, P.v.cup)).forEach(([id, n]) => { pakai[id] = String((num(pakai[id]) || 0) + n); });
+  if (P && P.v.cup) Object.entries(bonusSebar(ev, P, komp)).forEach(([id, n]) => { pakai[id] = String((num(pakai[id]) || 0) + n); });
   return { ...base, pakai, bonusCup: P && P.v.cup ? P.v.cup : 0 };
 }
 function menuEvent(ev, ctx) {
@@ -244,8 +267,9 @@ function hitClosing(cl, ev) {
   const Pm = promoOf(ev); if (Pm) sumber += ' · promo ' + Pm.pr.nama + ' (' + promoTxt(Pm.pr) + ')';
   const pakai = cl.pakai || {}; let hppResep = 0, cup = 0;
   Object.entries(pakai).forEach(([id, c]) => { c = num(c); cup += c; hppResep += c * (ctx[id] ? ctx[id].hpp : 0); });
-  if (mode === 'aktual') { const omzet = penjualan + sisaJual; return { jenis: 'paket', mode, ctx, inv, penjualan, sisaJual, sumber, cup, hppResep, hpp: 0, biayaLain, biaya: biayaLain, omzet, laba: omzet - biayaLain }; }
-  return { jenis: 'paket', mode, ctx, inv, penjualan, sisaJual: 0, sumber, cup, hppResep, hpp: hppResep, biayaLain, biaya: biayaLain, omzet: penjualan, laba: penjualan - hppResep - biayaLain };
+  const km = komisiInfo(ev, inv && inv.batal ? 0 : penjualan), komisi = km ? km.n : 0; // Online V1.1: fee/komisi mitra = biaya event
+  if (mode === 'aktual') { const omzet = penjualan + sisaJual; return { jenis: 'paket', mode, ctx, inv, penjualan, sisaJual, sumber, cup, hppResep, hpp: 0, biayaLain, km, komisi, biaya: biayaLain + komisi, omzet, laba: omzet - biayaLain - komisi }; }
+  return { jenis: 'paket', mode, ctx, inv, penjualan, sisaJual: 0, sumber, cup, hppResep, hpp: hppResep, biayaLain, km, komisi, biaya: biayaLain + komisi, omzet: penjualan, laba: penjualan - hppResep - biayaLain - komisi };
 }
 
 // ---------- Impor CSV GoPay Merchant ----------
@@ -582,6 +606,10 @@ ROUTES['beranda'] = () => {
       </div>
       ${pnBuka.length ? `<a class="box info" style="text-decoration:none" href="#/commerce/penawaran">${pnBuka.length} penawaran belum diputuskan →</a>` : ''}
       ${tal.length ? `<a class="box warn" style="text-decoration:none" href="#/operation/peralatan">Talangan pemilik belum diganti: <b>${rp(tal.reduce((a, x) => a + num(x.harga), 0))}</b></a>` : ''}
+      ${(() => { const km = D.events.filter(e => e.jenis === 'paket').map(e => ({ e, ks: komisiStatus(e) })).filter(x => x.ks && x.ks.st === 'siap'), bl = D.events.filter(bagiLabaPerlu), pc = D.events.filter(picBelumBeres); // Online V1.1
+        return (km.length ? `<a class="box warn" style="text-decoration:none" href="#/commerce/event/${esc(km[0].e.id)}">Fee/komisi mitra siap dibayar: <b>${km.length} event · ${rp(km.reduce((a, x) => a + x.ks.km.n, 0))}</b> →</a>` : '')
+          + (bl.length ? `<a class="box warn" style="text-decoration:none" href="#/commerce/event/${esc(bl[0].id)}">Bagi laba ke UPS belum dicatat: <b>${bl.length} event</b> →</a>` : '')
+          + (pc.length ? `<a class="box warn" style="text-decoration:none" href="#/commerce/event/${esc(pc[0].id)}">Sisa/kekurangan dana PIC belum diselesaikan: <b>${pc.length} event</b> →</a>` : ''); })()}
     </article>
     <article class="tile c5">
       <h2 style="margin:0">Menunggu closing</h2>
@@ -620,7 +648,7 @@ function vEventList(q) {
 function vEventForm(id, q = {}) {
   const ex = id !== 'baru' ? byId('events', id) : null;
   if (id !== 'baru' && !ex) { $('#view').innerHTML = head('Commerce › Event', 'Event tidak ditemukan', '') + '<a class="btn" href="#/commerce/event">Kembali</a>'; return; }
-  F = ex ? clone(ex) : { id: '', jenis: 'paket', nama: '', tanggal: '', lokasi: '', status: 'rencana', catatan: '', klienId: '', eo: '', pic: '', telp: '', paketId: '', harga: '', items: [], invoiceNo: '', sewaBooth: '', menuIds: [], tglDeal: today(), sumberDeal: '', promoId: '', promoOff: false, estBiaya: estDariTpl() };
+  F = ex ? clone(ex) : { id: '', jenis: 'paket', nama: '', tanggal: '', lokasi: '', status: 'rencana', catatan: '', klienId: '', eo: '', pic: '', telp: '', zonaId: atur().zonaBaru || '', paketId: '', harga: '', items: [], invoiceNo: '', sewaBooth: '', menuIds: [], tglDeal: today(), sumberDeal: '', promoId: '', promoOff: false, estBiaya: estDariTpl() };
   if (!F.menuIds) F.menuIds = [];
   if (!F.targetCup) F.targetCup = {};
   if (!F.estBiaya) F.estBiaya = [];
@@ -665,6 +693,7 @@ function vEventForm(id, q = {}) {
         ${!F.klienId && F.eo && !klienByNama(F.eo) ? '<div class="row"><button class="btn sm" data-a="mkklien">Simpan “' + esc(F.eo) + '” ke daftar Klien/EO</button></div>' : ''}
       </fieldset>
       <fieldset><legend>Paket &amp; harga</legend>
+        <div class="f2"><label>Zona lokasi (harga all-in)${zonaSel(F.zonaId)}</label><div class="box info" style="align-self:end;margin:0">${zonaOf(F) ? `Zona ${esc(zonaOf(F).nama)}: harga paket ${numS(zonaOf(F).selisih) ? (numS(zonaOf(F).selisih) > 0 ? '+ ' : '− ') + rp(Math.abs(numS(zonaOf(F).selisih))) : 'standar'} · perkiraan transport ${rp(num(zonaOf(F).transport))}` : 'Tanpa zona: harga & transport diisi manual (cara 2026).'}</div></div>
         <div class="f2"><label>Paket booth<select data-f="paketId"><option value="">— pilih paket —</option>${pakets.map(p => opt(p.id, p.nama + (num(p.harga) ? ' · ' + rp(num(p.harga)) : ''), F.paketId === p.id)).join('')}</select></label>
         <label>Harga kesepakatan (Rp)${inRp('harga', F.harga)}</label></div>
         <p class="hint">${pk ? `${esc(pk.nama)}: ${hp.cup} pax · harga paket ${rp(hp.harga)} · modal bahan ±${rp(hp.modal)}.` : 'Belum ada paket? Buat dulu di Commerce › Paket Booth.'} Harga kesepakatan + Tambahan − promo = nilai deal (dipakai bila belum ada invoice).</p>
@@ -675,7 +704,8 @@ function vEventForm(id, q = {}) {
         <div class="f2"><label>Sumber deal${inp('sumberDeal', F.sumberDeal || '', 'list="dl-sumber" placeholder="mis. Wedding Showcase, Instagram"')}</label><label>Tanggal deal${inp('tglDeal', F.tglDeal || '', 'type="date"')}</label></div>${sumberList()}
         <div id="promo">${promoBox(F)}</div>
       </fieldset>
-      <fieldset><legend>Komposisi menu acara ini</legend>${kompEditor(F)}</fieldset>` : `
+      <fieldset><legend>Komposisi menu acara ini</legend>${kompEditor(F)}</fieldset>
+      ${sesiFs(F)}${mitraFs(F)}` : `
       <fieldset><legend>Penyelenggara (opsional)</legend>
         <div class="f2"><label>Pilih dari daftar Klien/EO${klienSel(F.klienId)}</label><label>Nama penyelenggara${inp('eo', F.eo || '')}</label></div>
         ${!F.klienId && F.eo && !klienByNama(F.eo) ? '<div class="row"><button class="btn sm" data-a="mkklien">Simpan “' + esc(F.eo) + '” ke daftar Klien/EO</button></div>' : ''}
@@ -692,6 +722,7 @@ function vEventForm(id, q = {}) {
           <p class="hint">Perkiraan saja – dipakai untuk menghitung bahan yang perlu disiapkan. Penjualan sebenarnya tetap dari closing.</p></div>
       </fieldset>`}
       <fieldset><legend>Perkiraan biaya event</legend>${estEditor(F, F.jenis === 'percup')}</fieldset>
+      ${ex ? picFs(F, !boleh('cf')) : ''}
       <fieldset><legend>Catatan</legend><textarea data-f="catatan" placeholder="mis. jam mulai, kebutuhan listrik, kontak vendor">${esc(F.catatan)}</textarea></fieldset>
       <div class="row"><button class="btn pri" data-a="save">Simpan event</button><a class="btn" href="#/commerce/event">Batal</a><span class="sp"></span>${ex ? '<button class="btn danger" data-a="del">Hapus event</button>' : ''}</div>
     </div>
@@ -726,7 +757,9 @@ function vEventForm(id, q = {}) {
         }
       }
       const cl = byId('closing', F.id), st = evState(ex);
-      if (cl || st === 'closing' || st === 'ditutup') h += `<div class="card"><h3>Closing event</h3>${cl && cl.final && cl.hasil ? `<div class="sum"><div><span>${cl.hasil.mode === 'aktual' ? 'Total pemasukan' : 'Omzet (Pendapatan Kotor)'}</span><b>${rp(cl.hasil.omzet)}</b></div>${cl.hasil.mode === 'aktual' ? '' : `<div><span>HPP (modal bahan)</span><b>${rp(cl.hasil.hpp)}</b></div>`}<div><span>${cl.hasil.mode === 'aktual' ? 'Belanja & biaya event' : 'Biaya event'}</span><b>${rp(cl.hasil.biaya)}</b></div><div class="tot"><span>Laba event</span><span class="${sign(cl.hasil.laba)}">${rp(cl.hasil.laba)}</span></div></div>` : `<p class="hint" style="margin:0 0 10px">${cl ? 'Draf closing tersimpan, belum ditutup.' : 'Event sudah lewat — saatnya closing.'}</p>`}<div class="row" style="margin-top:10px"><a class="btn${cl && cl.final ? '' : ' pri'}" href="#/operation/closing/${esc(F.id)}">${cl ? 'Buka closing' : 'Mulai closing'}</a></div></div>`;
+      if (F.jenis === 'paket') h += komisiCard(F);
+      if (cl || st === 'closing' || st === 'ditutup') h += `<div class="card"><h3>Closing event</h3>${cl && cl.final && cl.hasil ? `<div class="sum"><div><span>${cl.hasil.mode === 'aktual' ? 'Total pemasukan' : 'Omzet (Pendapatan Kotor)'}</span><b>${rp(cl.hasil.omzet)}</b></div>${cl.hasil.mode === 'aktual' ? '' : `<div><span>HPP (modal bahan)</span><b>${rp(cl.hasil.hpp)}</b></div>`}<div><span>${cl.hasil.mode === 'aktual' ? 'Belanja & biaya event' : 'Biaya event'}</span><b>${rp(cl.hasil.biaya)}</b></div><div class="tot"><span>Laba event</span><span class="${sign(cl.hasil.laba)}">${rp(cl.hasil.laba)}</span></div></div>` : `<p class="hint" style="margin:0 0 10px">${cl ? 'Draf closing tersimpan, belum ditutup.' : 'Event sudah lewat — saatnya closing.'}</p>`}${cl && cl.hasil && num(cl.hasil.cupHabis) ? `<p class="mini" style="margin:6px 0 0">Cup benar-benar habis: <b>${num(cl.hasil.cupHabis)}</b> dari ${fQ(cl.hasil.cup)} pax tersaji.</p>` : ''}<div class="row" style="margin-top:10px"><a class="btn${cl && cl.final ? '' : ' pri'}" href="#/operation/closing/${esc(F.id)}">${cl ? 'Buka closing' : 'Mulai closing'}</a></div></div>`;
+      h += bagiLabaCard(F);
     }
     el.innerHTML = h; kebutSync(F, 'kebut', true, kbRo(), kbS(), kbInfo()); const kc = $('#kebut'); if (kc && kbOps) kc.classList.add('rw');
   }
@@ -742,10 +775,18 @@ function vEventForm(id, q = {}) {
     if (f === 'cadangan' || f.startsWith('bahanEdit.')) { kebutSync(F, 'kebut', false, kbRo(), kbS(), kbInfo()); return; }
     if (f === 'jenis') draw();
     if (f === 'klienId') { isiDariKlien(F); keep(); return; }
-    if (f === 'paketId') { const p = byId('paket', F.paketId); if (p && !num(F.harga)) F.harga = String(num(p.harga) || ''); F.komposisi = []; setPromo(F); keep(); return; }
+    if (f === 'zonaId') { terapkanZona(F); setPromo(F); keep(); return; }
+    if (f === 'paketId') { const p = byId('paket', F.paketId); if (zonaOf(F)) terapkanZona(F); else if (p && !num(F.harga)) F.harga = String(num(p.harga) || ''); F.komposisi = []; setPromo(F); keep(); return; }
+    if (f.startsWith('mitra.')) { if (mitraInput(F, f)) keep(); else side(); return; }
+    if (f === 'duaSesi') { keep(); return; }
+    if (f.startsWith('sesi.')) { side(); return; }
+    if (/^danaPic\.\w+\.beresOk$/.test(f)) { const k = f.split('.')[1], d = F.danaPic[k]; delete d.beresOk; if (el.checked) d.beres = { tgl: today(), dompet: d.dompet || 'bca' }; else delete d.beres; keep(); return; }
+    if (f.startsWith('danaPic.')) { const k = f.split('.')[1], e2 = $('#picsum-' + k); if (e2 && /\.n$/.test(f)) e2.innerHTML = picSum(F, k); return; }
+    if (f === 'bagiLaba.kondisi') { Object.assign(F.bagiLaba, bagiLabaDefault(F, F.bagiLaba.kondisi)); side(); return; }
+    if (f.startsWith('bagiLaba.')) { const e2 = $('#blsum'); if (e2) e2.innerHTML = blSum(F); return; }
     if (f.startsWith('komposisi.')) { const ks = $('#kompst'); if (ks) ks.innerHTML = kompStatus(F); side(); return; }
     if (f.startsWith('estBiaya.') || f === 'sewaBooth' || f === 'bagiHasil') { side(); return; }
-    if (F.jenis === 'paket' && (['harga', 'sumberDeal', 'tglDeal', 'promoOff'].includes(f) || f.startsWith('items.'))) { setPromo(F); if (f === 'promoOff') keep(); else { const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(F); side(); } }
+    if (F.jenis === 'paket' && (['harga', 'sumberDeal', 'tglDeal', 'promoOff', 'promoAlt'].includes(f) || f.startsWith('items.'))) { setPromo(F); if (f === 'promoOff' || f === 'promoAlt') keep(); else { const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(F); side(); } }
   };
   V.act = async (a, b) => {
     if (kompEstAct(F, a, b)) { dirty = true; const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; return; }
@@ -758,10 +799,16 @@ function vEventForm(id, q = {}) {
     if (kebutAct(F, a, kbS())) { kebutSync(F, 'kebut', true, kbRo(), kbS(), kbInfo()); return; }
     if (a === 'addi') { F.items.push({ d: '', q: '1', h: '' }); dirty = true; const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; return; }
     if (a === 'rmi') { F.items.splice(+b.dataset.i, 1); setPromo(F); dirty = true; const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; return; }
+    if (a === 'mtbayar') { const ks = komisiStatus(F); if (!ks || ks.st !== 'siap') return; const t = ($('#mtTgl') || {}).value || today(); F.mitraBayar = { tgl: t, dompet: ($('#mtDompet') || {}).value || 'bca', n: String(ks.km.n) }; dirty = true; return V.act('save', b); }
+    if (a === 'mtbatal') { if (!sure(b, 'Yakin batalkan?')) return; delete F.mitraBayar; dirty = true; return V.act('save', b); }
+    if (a === 'blbayar') { const bl = bagiLabaHit(F); if (!bl) return; F.bagiLaba = F.bagiLaba || {}; F.bagiLaba.bayar = { tgl: ($('#blTgl') || {}).value || today(), dompet: ($('#blDompet') || {}).value || 'bca', n: String(bl.ups) }; dirty = true; return V.act('save', b); }
+    if (a === 'blbatal') { if (!sure(b, 'Yakin batalkan?')) return; if (F.bagiLaba) delete F.bagiLaba.bayar; dirty = true; return V.act('save', b); }
     if (a === 'save') {
       if (!F.nama.trim() || !F.tanggal) { toast('Isi nama acara dan tanggal event dulu.', 1); return; }
       if (F.tanggalSelesai && F.tanggalSelesai < F.tanggal) { toast('Tanggal selesai tidak boleh sebelum tanggal event.', 1); return; }
-      if (F.jenis !== 'paket') { F.promoId = ''; F.promoOff = false; delete F.komposisi; F.items = []; }
+      if (F.jenis !== 'paket') { F.promoId = ''; F.promoOff = false; delete F.komposisi; F.items = []; delete F.mitra; delete F.duaSesi; delete F.sesi; delete F.zonaId; delete F.promoAlt; }
+      else { mitraBersih(F); sesiBersih(F); if (!F.zonaId) delete F.zonaId; if (!F.promoAlt) delete F.promoAlt; }
+      picBersih(F); blBersih(F); if (!F.mitra) delete F.mitraBayar;
       if (F.jenis === 'paket' || !bagiPct(F)) delete F.bagiHasil; else F.bagiHasil = String(F.bagiHasil).trim();
       if (F.jenis === 'paket') delete F.targetCup; else { const tc = {}; for (const k in (F.targetCup || {})) if (num(F.targetCup[k])) tc[k] = String(num(F.targetCup[k])); if (Object.keys(tc).length) F.targetCup = tc; else delete F.targetCup; }
       kebutBersih(F);
@@ -802,7 +849,7 @@ function vPaketList() {
     rows: D.paket, groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', x => x.aktif !== false], ['non', 'Nonaktif', x => x.aktif === false]] }],
     cari: p => p.nama, ph: 'Cari paket…', sort: ['nama', 1],
     cols: [{ k: 'nama', l: 'Paket', v: p => p.nama }, { k: 'pax', l: 'Jumlah pax', r: 1, v: p => hitPaket(p).cup, d0: -1 }, { k: 'harga', l: 'Harga paket', r: 1, v: p => hitPaket(p).harga || null, d0: -1 }, { k: 'modal', l: 'Modal bahan (HPP)', r: 1, v: p => { const h = hitPaket(p); return h.rows.length ? h.modal : null; }, d0: -1 }, { k: 'ut', l: 'Perkiraan untung kotor', r: 1, v: p => { const h = hitPaket(p); return h.harga && h.rows.length ? h.untung : null; }, d0: -1 }, { k: 'st', l: '' }],
-    row: p => { const h = hitPaket(p); return `<tr class="click" data-go="#/commerce/paket/${esc(p.id)}"><td><b>${esc(p.nama)}</b><div class="mini">${esc(kompTxt(p.komposisi))}</div></td><td class="r">${h.cup || '—'}</td><td class="r">${h.harga ? rp(h.harga) : '—'}</td><td class="r">${h.rows.length ? rp(h.modal) : '—'}</td><td class="r ${sign(h.untung)}">${h.harga && h.rows.length ? rp(h.untung) : '—'}</td><td>${p.aktif === false ? '<span class="chip dark">Nonaktif</span>' : !h.lengkap ? '<span class="chip warn">HPP belum lengkap</span>' : ''}</td></tr>`; },
+    row: p => { const h = hitPaket(p); return `<tr class="click" data-go="#/commerce/paket/${esc(p.id)}"><td><b>${esc(p.nama)}</b><div class="mini">${esc([p.ukuranCup || '', num(p.barista) ? num(p.barista) + ' barista' : '', p.nonWedding ? 'non-wedding' : ''].filter(Boolean).join(' · '))}${p.ukuranCup || num(p.barista) || p.nonWedding ? '<br>' : ''}${esc(kompTxt(p.komposisi))}</div></td><td class="r">${h.cup || '—'}</td><td class="r">${h.harga ? rp(h.harga) : '—'}</td><td class="r">${h.rows.length ? rp(h.modal) : '—'}</td><td class="r ${sign(h.untung)}">${h.harga && h.rows.length ? rp(h.untung) : '—'}</td><td>${p.aktif === false ? '<span class="chip dark">Nonaktif</span>' : !h.lengkap ? '<span class="chip warn">HPP belum lengkap</span>' : ''}</td></tr>`; },
     empty0: '<div class="empty">Belum ada paket. Buat paket pertama, mis. “Paket 200 pax”.</div>'
   });
   V.onData = rerender;
@@ -816,12 +863,14 @@ function vPaketForm(id) {
   draw();
   if (dp) { dirty = true; toast('Salinan paket dibuat. Ganti namanya, lalu Simpan paket.'); }
   function draw() {
-    const ms = D.menu.filter(m => m.aktif !== false || F.komposisi.some(k => k.menuId === m.id));
+    const ms = menuJual().filter(m => m.aktif !== false || F.komposisi.some(k => k.menuId === m.id));
     $('#view').innerHTML = head('Commerce › Paket Booth', ex ? esc(ex.nama) : 'Paket baru', 'Komposisi menu adalah perkiraan untuk menghitung modal bahan; menu final mengikuti pilihan klien.', '<a class="btn" href="#/commerce/paket">Kembali ke daftar</a>') + `
     <div class="split"><div class="grid">
       <fieldset><legend>Data paket</legend>
         <label>Nama paket${inp('nama', F.nama, 'placeholder="mis. Paket Wedding 200 pax"')}</label>
         <div class="f2"><label>Harga paket (Rp)${inRp('harga', F.harga)}</label><label class="chk" style="align-self:end;min-height:40px"><input type="checkbox" data-f="aktif"${F.aktif !== false ? ' checked' : ''}> Paket aktif (bisa dipilih di event)</label></div>
+        <div class="f3"><label>Ukuran cup<select data-f="ukuranCup">${UKURAN_CUP.map(u => opt(u, u, (F.ukuranCup || '6,5 oz') === u)).join('')}</select></label><label>Jumlah barista${inp('barista', F.barista || '', 'data-t="int" inputmode="numeric" placeholder="mis. 2"')}</label><label class="chk" style="align-self:end;min-height:40px"><input type="checkbox" data-f="nonWedding"${F.nonWedding ? ' checked' : ''}> Hanya untuk acara non-wedding</label></div>
+        <p class="hint" style="margin:0">Harga paket = harga zona <b>Standar</b> (all-in). Selisih zona Kota Bogor/Bekasi diatur di Pengaturan › Aturan harga &amp; kerja sama dan dipakai otomatis di event &amp; penawaran. Jumlah barista dipakai untuk honor barista pengganti di pembagian laba Monza–UPS.</p>
       </fieldset>
       <fieldset><legend>Perkiraan komposisi menu</legend>
         <div class="lines">${F.komposisi.map((k, i) => `<div class="ln" style="grid-template-columns:minmax(0,1fr) 120px 40px"><label>Menu<select data-f="komposisi.${i}.menuId"><option value="">— pilih menu —</option>${ms.map(m => opt(m.id, m.nama, k.menuId === m.id)).join('')}</select></label><label>Jumlah pax${inp('komposisi.' + i + '.cup', k.cup, 'data-t="int" inputmode="numeric"')}</label><button class="btn x" data-a="rm" data-i="${i}" aria-label="Hapus baris">×</button></div>`).join('')}</div>
@@ -851,6 +900,7 @@ function vPaketForm(id) {
       if (!F.nama.trim()) { toast('Isi nama paket dulu.', 1); return; }
       const isNew = !ex; if (isNew) F.id = uid('PK');
       const rec = { ...F, komposisi: F.komposisi.filter(k => k.menuId) };
+      if (!num(rec.barista)) delete rec.barista; if (!rec.nonWedding) delete rec.nonWedding; if (!rec.ukuranCup) delete rec.ukuranCup;
       const r = await put('paket', rec, isNew);
       if (!r.ok) { saveErr(r, 'Paket'); if (r.code === 'conflict') { await loadAll(); dirty = false; rerender(); } return; }
       dirty = false; toast('Paket tersimpan.'); go('#/commerce/paket');
@@ -919,11 +969,11 @@ function vBahan(id) {
 // ---------- Operation › Menu & Resep ----------
 ROUTES['operation/menu'] = id => id ? vMenuForm(id) : vMenuList();
 function vMenuList() {
-  $('#view').innerHTML = head('Operation', 'Menu &amp; Resep', 'Resep per cup (bahan + takaran). HPP dihitung otomatis; harga jual diatur di Finance › HPP &amp; Harga Jual.', '<a class="btn pri" href="#/operation/menu/baru">+ Menu baru</a>') + lst('menu', { unit: 'menu',
-    rows: D.menu, groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', x => x.aktif !== false], ['non', 'Nonaktif', x => x.aktif === false]] }],
+  $('#view').innerHTML = head('Operation', 'Menu &amp; Resep', 'Resep per cup (bahan + takaran). HPP dihitung otomatis; harga jual diatur di Finance › HPP &amp; Harga Jual.', '<a class="btn" href="#/operation/menu/baru?jenis=dasar">+ Resep dasar</a><a class="btn pri" href="#/operation/menu/baru">+ Menu baru</a>') + lst('menu', { unit: 'menu',
+    rows: D.menu, groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', x => x.aktif !== false], ['non', 'Nonaktif', x => x.aktif === false]] }, { def: 'semua', opts: [['semua', 'Menu & resep dasar'], ['menu', 'Menu (dijual)', x => !isDasar(x)], ['dasar', 'Resep dasar', isDasar]] }],
     cari: m => m.nama, ph: 'Cari menu…', sort: ['nama', 1],
-    cols: [{ k: 'nama', l: 'Menu', v: m => m.nama }, { k: 'n', l: 'Bahan di resep', r: 1, v: m => (m.resep || []).filter(r => r.bahanId || r.setId).length, d0: -1 }, { k: 'hpp', l: 'HPP / cup', r: 1, v: m => { const h = hppMenu(m); return h.ada ? h.hpp : null; }, d0: -1 }, { k: 'harga', l: 'Harga jual', r: 1, v: m => num(m.harga) || null, d0: -1 }, { k: 'st', l: '' }],
-    row: m => { const h = hppMenu(m); return `<tr class="click" data-go="#/operation/menu/${esc(m.id)}"><td><b>${esc(m.nama)}</b></td><td class="r">${(m.resep || []).filter(r => r.bahanId || r.setId).length}</td><td class="r">${h.ada ? rp(h.hpp) : '—'}</td><td class="r">${num(m.harga) ? rp(num(m.harga)) : '<span class="mini">belum diatur</span>'}</td><td>${m.aktif === false ? '<span class="chip dark">Nonaktif</span>' : !h.ada ? '<span class="chip warn">Resep kosong</span>' : !h.lengkap ? '<span class="chip warn">Harga bahan belum lengkap</span>' : '<span class="chip ok">Lengkap</span>'}</td></tr>`; },
+    cols: [{ k: 'nama', l: 'Menu', v: m => m.nama }, { k: 'n', l: 'Bahan di resep', r: 1, v: m => resepEff(m).length, d0: -1 }, { k: 'hpp', l: 'HPP / cup', r: 1, v: m => { const h = hppMenu(m); return h.ada ? h.hpp : null; }, d0: -1 }, { k: 'harga', l: 'Harga jual', r: 1, v: m => num(m.harga) || null, d0: -1 }, { k: 'st', l: '' }],
+    row: m => { const h = hppMenu(m), dz = isDasar(m), dd = !dz && m.dasarId ? byId('menu', m.dasarId) : null; return `<tr class="click" data-go="#/operation/menu/${esc(m.id)}"><td><b>${esc(m.nama)}</b>${dz ? ' <span class="chip percup">Resep dasar</span><div class="mini">hasil ' + (dec(m.hasilMl) ? fQ(dec(m.hasilMl)) + ' ml' : 'belum diisi') + '</div>' : dd ? `<div class="mini">dari ${esc(dd.nama)} · ${fQ(dec(m.isiMl))} ml${m.ukuran ? ' · ' + esc(m.ukuran) : ''}</div>` : m.ukuran ? `<div class="mini">${esc(m.ukuran)}</div>` : ''}</td><td class="r">${resepEff(m).length}</td><td class="r">${h.ada ? rp(h.hpp) + (dz ? '<div class="mini">per resep</div>' : '') : '—'}</td><td class="r">${dz ? '<span class="mini">tidak dijual</span>' : num(m.harga) ? rp(num(m.harga)) : '<span class="mini">belum diatur</span>'}</td><td>${m.aktif === false ? '<span class="chip dark">Nonaktif</span>' : !h.ada ? '<span class="chip warn">Resep kosong</span>' : !h.lengkap ? '<span class="chip warn">Harga bahan belum lengkap</span>' : '<span class="chip ok">Lengkap</span>'}</td></tr>`; },
     empty0: '<div class="empty">Belum ada menu. Tambahkan menu dan resepnya (data dari barista).</div>'
   });
   V.onData = rerender;
@@ -934,58 +984,88 @@ function vMenuForm(id) {
   const dp = !ex && dupAmbil('menu');
   F = ex ? clone(ex) : dp || { id: '', nama: '', aktif: true, harga: '', resep: [{ bahanId: '', takaran: '' }], catatan: '' };
   if (!F.resep || !F.resep.length) F.resep = [{ bahanId: '', takaran: '' }];
+  const qd = !ex && !dp && /[?&]jenis=dasar/.test(location.hash); if (qd) F.jenis = 'dasar';
   draw();
   if (dp) { dirty = true; toast('Salinan menu dibuat. Ganti nama dan takarannya, lalu Simpan menu.'); }
   function draw() {
     const bs = [...D.bahan].sort((a, b) => (a.kategori || '').localeCompare(b.kategori || '') || a.nama.localeCompare(b.nama));
-    $('#view').innerHTML = head('Operation › Menu &amp; Resep', ex ? esc(ex.nama) : 'Menu baru', 'Takaran per 1 cup, dalam satuan bahan (gram/ml/pcs). Kemasan bisa dipilih satu per satu atau sebagai Set kemasan. Barang yang tidak selalu dipakai per cup boleh pecahan (mis. kantong 0,5).', '<a class="btn" href="#/operation/menu">Kembali ke daftar</a>') + `
+    const dz = isDasar(F), dasars = D.menu.filter(m => isDasar(m) && m.id !== F.id).sort((a, b) => a.nama.localeCompare(b.nama)), dd = !dz && F.dasarId ? byId('menu', F.dasarId) : null;
+    const pakaiDasar = dz && ex ? D.menu.filter(m => m.dasarId === ex.id) : [];
+    const baris = (r, i) => { const b = byId('bahan', r.bahanId), st = byId('setkemasan', r.setId); return `<div class="ln" style="grid-template-columns:minmax(0,1fr) 130px 120px 40px"><label>Bahan / set kemasan<select data-res="${i}"><option value="">— pilih —</option>${D.setkemasan.length ? `<optgroup label="Set kemasan">${D.setkemasan.map(x => opt('s:' + x.id, x.nama + ' (set)', r.setId === x.id)).join('')}</optgroup><optgroup label="Bahan">` : ''}${bs.map(x => opt('b:' + x.id, x.nama + ' (' + x.satuan + ')', r.bahanId === x.id)).join('')}${D.setkemasan.length ? '</optgroup>' : ''}</select></label><label>${st ? 'Jumlah set' : 'Takaran' + (b ? ' (' + esc(b.satuan) + ')' : '')}${inp('resep.' + i + '.takaran', r.takaran, 'inputmode="decimal"')}</label><label>Biaya<input readonly data-cost="${i}" value=""></label><button class="btn x" data-a="rm" data-i="${i}" aria-label="Hapus baris">×</button></div>`; };
+    $('#view').innerHTML = head('Operation › Menu &amp; Resep', ex ? esc(ex.nama) : dz ? 'Resep dasar baru' : 'Menu baru', dz ? 'Resep dasar = resep induk untuk satu kali buat (mis. Kopi Susu 1 liter). Menu kemasan (cup 6,5 oz, 4 oz, botol 200 ml) memakainya dan bahannya dipecah otomatis menurut isi per kemasan.' : 'Takaran per 1 cup/kemasan, dalam satuan bahan (gram/ml/pcs). Bisa memakai resep dasar (dipecah otomatis) atau diisi manual per bahan. Kemasan bisa dipilih satu per satu atau sebagai Set kemasan.', '<a class="btn" href="#/operation/menu">Kembali ke daftar</a>') + `
     <div class="split"><div class="grid">
-      <fieldset><legend>Data menu</legend>
-        <label>Nama menu${inp('nama', F.nama, 'placeholder="mis. Kopi Susu Aren"')}</label>
-        <label class="chk"><input type="checkbox" data-f="aktif"${F.aktif !== false ? ' checked' : ''}> Menu aktif (dijual)</label>
+      <fieldset><legend>Data ${dz ? 'resep dasar' : 'menu'}</legend>
+        <div class="row"><span class="mini" style="font-weight:700">Jenis</span><div class="seg" role="radiogroup" aria-label="Jenis resep">
+          <label><input type="radio" name="mjenis" data-f="jenis" value=""${dz ? '' : ' checked'}${ex ? ' disabled' : ''}><span>Menu (per cup / kemasan)</span></label>
+          <label><input type="radio" name="mjenis" data-f="jenis" value="dasar"${dz ? ' checked' : ''}${ex ? ' disabled' : ''}><span>Resep dasar (mis. 1 liter)</span></label></div>${ex ? '<span class="mini">Jenis tidak bisa diubah setelah disimpan.</span>' : ''}</div>
+        <label>Nama ${dz ? 'resep dasar' : 'menu'}${inp('nama', F.nama, dz ? 'placeholder="mis. Kopi Susu – resep 1 liter"' : 'placeholder="mis. Kopi Susu 6,5 oz"')}</label>
+        ${dz ? `<label>Hasil jadi (ml)${inp('hasilMl', F.hasilMl || '', 'inputmode="decimal" placeholder="mis. 1000"')}</label><p class="hint" style="margin:0">Isi jumlah minuman jadi dari bahan di bawah (boleh tidak tepat 1.000 ml, mis. 1.150 ml). Dipakai untuk memecah resep ke tiap kemasan.</p>`
+        : `<div class="f2"><label>Ukuran / kemasan <span class="mini">(opsional)</span>${inp('ukuran', F.ukuran || '', 'list="dl-ukuran" placeholder="mis. cup 6,5 oz"')}</label><label class="chk" style="align-self:end;min-height:40px"><input type="checkbox" data-f="aktif"${F.aktif !== false ? ' checked' : ''}> Menu aktif (dijual)</label></div><datalist id="dl-ukuran">${['cup 6,5 oz', 'cup 4 oz', 'botol 200 ml', 'botol 1 liter'].map(x => `<option value="${x}">`).join('')}</datalist>`}
       </fieldset>
-      <fieldset><legend>Resep per cup</legend>
-        <div class="lines">${F.resep.map((r, i) => { const b = byId('bahan', r.bahanId), st = byId('setkemasan', r.setId); return `<div class="ln" style="grid-template-columns:minmax(0,1fr) 130px 120px 40px"><label>Bahan / set kemasan<select data-res="${i}"><option value="">— pilih —</option>${D.setkemasan.length ? `<optgroup label="Set kemasan">${D.setkemasan.map(x => opt('s:' + x.id, x.nama + ' (set)', r.setId === x.id)).join('')}</optgroup><optgroup label="Bahan">` : ''}${bs.map(x => opt('b:' + x.id, x.nama + ' (' + x.satuan + ')', r.bahanId === x.id)).join('')}${D.setkemasan.length ? '</optgroup>' : ''}</select></label><label>${st ? 'Jumlah set' : 'Takaran' + (b ? ' (' + esc(b.satuan) + ')' : '')}${inp('resep.' + i + '.takaran', r.takaran, 'inputmode="decimal"')}</label><label>Biaya<input readonly data-cost="${i}" value=""></label><button class="btn x" data-a="rm" data-i="${i}" aria-label="Hapus baris">×</button></div>`; }).join('')}</div>
+      ${dz ? '' : `<fieldset><legend>Resep dasar (opsional)</legend>
+        <div class="f2"><label>Pakai resep dasar<select data-f="dasarId"><option value="">— tidak, isi manual per bahan —</option>${dasars.map(m => opt(m.id, m.nama + (dec(m.hasilMl) ? ' · ' + fQ(dec(m.hasilMl)) + ' ml' : ''), F.dasarId === m.id)).join('')}</select></label>
+          ${F.dasarId ? `<label>Isi minuman per kemasan (ml)${inp('isiMl', F.isiMl || '', 'inputmode="decimal" placeholder="mis. 60"')}</label>` : ''}</div>
+        ${!dasars.length ? '<p class="hint" style="margin:0">Belum ada resep dasar. Buat lewat “+ Menu baru” → jenis <b>Resep dasar</b>.</p>' : F.dasarId ? '<div id="pecah"></div>' : '<p class="hint" style="margin:0">Pilih resep dasar supaya bahan dipecah otomatis dari resep induk (mis. 1 liter) menurut isi per kemasan. Menu tanpa resep dasar diisi manual per bahan seperti biasa.</p>'}
+      </fieldset>`}
+      <fieldset><legend>${dz ? 'Bahan untuk satu resep dasar' : dd ? 'Bahan tambahan per kemasan (es batu, set kemasan, dll.)' : 'Resep per cup'}</legend>
+        ${dd ? '<p class="hint" style="margin:0">Yang tidak ada di resep dasar dan dihitung per kemasan: es batu, set kemasan (cup, tutup, stiker), sedotan, dll.</p>' : ''}
+        <div class="lines">${F.resep.map(baris).join('')}</div>
         <div class="row"><button class="btn" data-a="add">+ Tambah bahan</button>${!D.bahan.length ? '<a class="btn ghost" href="#/operation/bahan/baru">Isi daftar bahan dulu</a>' : ''}</div>
       </fieldset>
+      ${pakaiDasar.length ? `<div class="card flat"><h3>Dipakai di ${pakaiDasar.length} menu</h3><p class="hint" style="margin:0">${pakaiDasar.map(m => `<a href="#/operation/menu/${esc(m.id)}">${esc(m.nama)}</a> (${fQ(dec(m.isiMl))} ml)`).join(' · ')}. Mengubah resep dasar ini langsung mengubah bahan & HPP menu tersebut.</p></div>` : ''}
       <fieldset><legend>Cara membuat (opsional)</legend><textarea data-f="catatan" placeholder="mis. urutan, suhu, ukuran gelas">${esc(F.catatan)}</textarea></fieldset>
-      <div class="row"><button class="btn pri" data-a="save">Simpan menu</button><a class="btn" href="#/operation/menu">Batal</a>${ex ? '<button class="btn" data-a="dup">Duplikat</button>' : ''}<span class="sp"></span>${ex ? '<button class="btn danger" data-a="del">Hapus menu</button>' : ''}</div>
+      <div class="row"><button class="btn pri" data-a="save">Simpan ${dz ? 'resep dasar' : 'menu'}</button><a class="btn" href="#/operation/menu">Batal</a>${ex ? '<button class="btn" data-a="dup">Duplikat</button>' : ''}<span class="sp"></span>${ex ? '<button class="btn danger" data-a="del">Hapus</button>' : ''}</div>
     </div><div class="card sticky" id="calc"></div></div>`;
     calc();
   }
   function calc() {
     F.resep.forEach((r, i) => { const b = byId('bahan', r.bahanId), st = byId('setkemasan', r.setId), el = $(`[data-cost="${i}"]`); if (el) el.value = st ? rp(dec(r.takaran) * hppSet(st)) : b && hargaSatuan(b) ? rp(dec(r.takaran) * hargaSatuan(b)) : ''; });
+    const pc = $('#pecah'); if (pc) {
+      const R = resepEff(F).filter(r => r.dasar), dk = dasarKurang(F);
+      pc.innerHTML = dk ? `<div class="box warn">${esc(dk.charAt(0).toUpperCase() + dk.slice(1))}.</div>` : `<div class="mini" style="font-weight:700;margin:4px 0">Bahan dari resep dasar untuk ${fQ(dec(F.isiMl))} ml (dihitung otomatis)</div><table class="tbl"><thead><tr><th>Bahan</th><th class="r">Takaran</th><th class="r">Biaya</th></tr></thead><tbody>${R.map(r => { const b = byId('bahan', r.bahanId), st = byId('setkemasan', r.setId); return `<tr><td>${esc(b ? b.nama : st ? st.nama + ' (set)' : '?')}</td><td class="r">${fQ(dec(r.takaran))} ${b ? esc(satP(b)) : st ? 'set' : ''}</td><td class="r">${st ? rp(dec(r.takaran) * hppSet(st)) : b && hargaSatuan(b) ? rp(dec(r.takaran) * hargaSatuan(b)) : '—'}</td></tr>`; }).join('') || '<tr><td colspan="3" class="mini">Resep dasar belum berisi bahan.</td></tr>'}</tbody></table>`;
+    }
     const h = hppMenu(F), hj = num(F.harga), el = $('#calc'); if (!el) return;
-    el.innerHTML = `<h3>HPP (Harga Pokok Penjualan / modal per cup)</h3><div class="kpi big"><b>${rp(h.hpp)}</b></div>
+    if (isDasar(F)) { const hs = dec(F.hasilMl);
+      el.innerHTML = `<h3>Modal resep dasar</h3><div class="kpi big"><b>${rp(h.hpp)}</b></div><p class="mini" style="margin:4px 0 0">untuk ${hs ? fQ(hs) + ' ml' : 'hasil jadi yang belum diisi'}</p>
       ${h.kurang.length ? `<div class="box warn" style="margin-top:8px">Harga beli belum diisi: ${esc([...new Set(h.kurang)].join(', '))}.</div>` : ''}
+      ${hs ? `<div class="sum" style="margin-top:12px"><div><span>Per 1 liter</span><b>${rp(h.hpp / hs * 1000)}</b></div><div><span>Per 100 ml</span><b>${rp(h.hpp / hs * 100)}</b></div><div class="sub"><span>Contoh 60 ml · 45 ml · 200 ml</span><span>${rp(h.hpp / hs * 60)} · ${rp(h.hpp / hs * 45)} · ${rp(h.hpp / hs * 200)}</span></div></div>` : '<div class="box info" style="margin-top:8px">Isi <b>Hasil jadi (ml)</b> supaya modal per ml bisa dihitung.</div>'}
+      <p class="hint">Resep dasar tidak dijual langsung (tidak muncul di paket, event, dan harga jual). Modal per kemasan (es batu, cup, dll.) dihitung di menu yang memakainya.</p>`; return; }
+    el.innerHTML = `<h3>HPP (Harga Pokok Penjualan / modal per cup)</h3><div class="kpi big"><b>${rp(h.hpp)}</b></div>
+      ${h.kurang.length ? `<div class="box warn" style="margin-top:8px">Belum lengkap: ${esc([...new Set(h.kurang)].join(', '))}.</div>` : ''}
       <div class="sum" style="margin-top:12px"><div><span>Harga jual</span><b>${hj ? rp(hj) : 'belum diatur'}</b></div>${hj ? `<div><span>Untung kotor per cup</span><b class="${sign(hj - h.hpp)}">${rp(hj - h.hpp)}</b></div><div class="sub"><span>Persentase modal</span><span>${pct(h.hpp, hj)}</span></div>` : ''}</div>
       <p class="hint">Harga jual diatur di <a href="#/finance/hpp">Finance › HPP &amp; Harga Jual</a>.</p>`;
   }
   V.calc = calc;
+  const keep = () => { const sc = $('#main').scrollTop; draw(); $('#main').scrollTop = sc; };
   V.input = e => {
     const el = e.target;
-    if (el.dataset.res != null) { const r = F.resep[+el.dataset.res], v = el.value; delete r.bahanId; delete r.setId; if (v.startsWith('b:')) r.bahanId = v.slice(2); else if (v.startsWith('s:')) { r.setId = v.slice(2); if (!r.takaran) r.takaran = '1'; } dirty = true; const sc = $('#main').scrollTop; draw(); $('#main').scrollTop = sc; return; }
-    if (!el.dataset.f) return; bindVal(el); calc();
+    if (el.dataset.res != null) { const r = F.resep[+el.dataset.res], v = el.value; delete r.bahanId; delete r.setId; if (v.startsWith('b:')) r.bahanId = v.slice(2); else if (v.startsWith('s:')) { r.setId = v.slice(2); if (!r.takaran) r.takaran = '1'; } dirty = true; keep(); return; }
+    if (!el.dataset.f) return; bindVal(el);
+    if (el.dataset.f === 'jenis' || el.dataset.f === 'dasarId') { if (el.dataset.f === 'jenis' && !F.jenis) delete F.jenis; keep(); return; }
+    calc();
   };
   V.act = async (a, b) => {
     if (a === 'dup') { dupMulai('menu', '#/operation/menu/baru'); return; }
-    if (a === 'add') { F.resep.push({ bahanId: '', takaran: '' }); dirty = true; draw(); }
-    if (a === 'rm') { F.resep.splice(+b.dataset.i, 1); if (!F.resep.length) F.resep.push({ bahanId: '', takaran: '' }); dirty = true; draw(); }
+    if (a === 'add') { F.resep.push({ bahanId: '', takaran: '' }); dirty = true; keep(); }
+    if (a === 'rm') { F.resep.splice(+b.dataset.i, 1); if (!F.resep.length) F.resep.push({ bahanId: '', takaran: '' }); dirty = true; keep(); }
     if (a === 'save') {
-      if (!F.nama.trim()) { toast('Isi nama menu dulu.', 1); return; }
+      if (!F.nama.trim()) { toast('Isi nama dulu.', 1); return; }
+      if (isDasar(F) && !dec(F.hasilMl)) { toast('Isi hasil jadi (ml) resep dasar dulu.', 1); return; }
+      if (!isDasar(F) && F.dasarId && !dec(F.isiMl)) { toast('Isi “Isi minuman per kemasan (ml)” dulu.', 1); return; }
       const isNew = !ex; if (isNew) F.id = uid('MN');
       // harga jual milik Finance: ambil nilai terbaru dari disk agar tidak tertimpa
       const disk = ex && byId('menu', ex.id); const rec = { ...F, harga: disk ? disk.harga : F.harga, resep: F.resep.filter(r => r.bahanId || r.setId) };
+      if (isDasar(rec)) { delete rec.dasarId; delete rec.isiMl; delete rec.ukuran; rec.aktif = true; } else { delete rec.jenis; delete rec.hasilMl; if (!rec.dasarId) { delete rec.dasarId; delete rec.isiMl; } if (!String(rec.ukuran || '').trim()) delete rec.ukuran; }
       const r = await put('menu', rec, isNew);
       if (!r.ok) { saveErr(r, 'Menu'); if (r.code === 'conflict') { await loadAll(); dirty = false; rerender(); } return; }
-      dirty = false; toast('Menu tersimpan.'); go('#/operation/menu');
+      dirty = false; toast(isDasar(rec) ? 'Resep dasar tersimpan.' : 'Menu tersimpan.'); go('#/operation/menu');
     }
     if (a === 'del') {
-      const di = [...D.paket.filter(p => (p.komposisi || []).some(k => k.menuId === F.id)).map(p => 'paket ' + p.nama), ...D.events.filter(e => (e.menuIds || []).includes(F.id)).map(e => 'event ' + e.nama), ...D.closing.filter(c => c.snapshot && c.snapshot[F.id]).map(() => 'closing')];
-      if (di.length) { toast('Menu dipakai di ' + [...new Set(di)].slice(0, 3).join(', ') + '. Jadikan nonaktif saja.', 1); return; }
+      const di = [...D.menu.filter(m => m.dasarId === F.id).map(m => 'menu ' + m.nama), ...D.paket.filter(p => (p.komposisi || []).some(k => k.menuId === F.id)).map(p => 'paket ' + p.nama), ...D.events.filter(e => (e.menuIds || []).includes(F.id)).map(e => 'event ' + e.nama), ...D.closing.filter(c => c.snapshot && c.snapshot[F.id]).map(() => 'closing')];
+      if (di.length) { toast('Dipakai di ' + [...new Set(di)].slice(0, 3).join(', ') + '. ' + (isDasar(F) ? 'Lepas dari menu tersebut dulu.' : 'Jadikan nonaktif saja.'), 1); return; }
       if (!sure(b, 'Yakin hapus?')) return;
       const r = await del('menu', ex); if (!r.ok) { saveErr(r, 'Menu'); return; }
-      dirty = false; toast('Menu dihapus.'); go('#/operation/menu');
+      dirty = false; toast('Dihapus.'); go('#/operation/menu');
     }
   };
   V.onData = () => { if (!dirty) rerender(); else staleCheck('menu', ex); };
@@ -1026,7 +1106,9 @@ function vClosingForm(id) {
   if (F.jenis === 'percup') { F.qris = F.qris || { teks: '', rows: [], totalApp: '' }; F.qris.csv = F.qris.csv || []; F.qris.potFile = F.qris.potFile || []; F.tunai = F.tunai || { cara: 'manual', manual: {} }; F.tunai.manual = F.tunai.manual || {}; F.sewaDompet = F.sewaDompet || 'bca'; F.piutang = F.piutang || []; }
   F.biaya = F.biaya || []; F.sisa = F.sisa || [];
   draw();
-  function dompetSel(f, val) { return `<select data-f="${f}">${dompetList().map(d => opt(d.id, d.nama, (val || 'tunai') === d.id)).join('')}</select>`; }
+  function picOpsi() { return ['ups', 'monza'].filter(k => num(((ev.danaPic || {})[k] || {}).n)).map(k => ({ id: 'pic:' + k, nama: 'Dana ' + PIC_NAMA[k] })); } // Online V1.1
+  function dompetB() { return [...dompetList(), ...picOpsi()]; }
+  function dompetSel(f, val, pic) { return `<select data-f="${f}">${(pic ? dompetB() : dompetList()).map(d => opt(d.id, d.nama, (val || 'tunai') === d.id)).join('')}</select>`; }
   function draw() {
     const fin = !!F.final, ctx = ctxMenus(F), akt = F.mode === 'aktual';
     const dis = fin ? ' disabled' : '';
@@ -1068,13 +1150,14 @@ function vClosingForm(id) {
       </fieldset>
       ${akt ? `<fieldset${dis}>${n0((no++) + '. Sisa bahan yang dijual')}${sisaLines()}</fieldset>` : ''}`;
     } else {
-      const inv = evInvoice(ev), ms = D.menu.filter(m => m.aktif !== false || F.pakai[m.id]).sort((a, b) => a.nama.localeCompare(b.nama));
+      const inv = evInvoice(ev), ms = menuJual().filter(m => m.aktif !== false || F.pakai[m.id]).sort((a, b) => a.nama.localeCompare(b.nama));
       left += `
       <div class="card">${inv ? `<h3>Penjualan dari invoice ${esc(inv.no)}</h3><div class="row">${invChip(inv)} <span class="mini">Total tagihan ${rp(invTot(inv))} · dibayar ${rp(invPaid(inv))}</span> <span class="sp"></span><a class="btn sm" href="#/finance/invoice?open=${encodeURIComponent(inv.no)}">Buka invoice</a></div>${!inv.batal && invTot(inv) - invPaid(inv) > 0 ? '<p class="hint">Catatan: tagihan belum lunas. Penjualan tetap dihitung dari total tagihan.</p>' : ''}`
         : `<h3>Belum ada invoice</h3><p class="hint" style="margin:0">Penjualan memakai nilai kesepakatan di event: <b>${rp(linesTot(dealLines(ev)))}</b>. <a href="#/commerce/event/${esc(ev.id)}">Buat/hubungkan invoice di event</a>.</p>`}</div>
       <fieldset${dis}>${n0((no++) + '. Pax tersaji per menu')}
         <p class="hint" style="margin:0">${akt ? 'Untuk catatan jumlah pax dan pembanding modal resep.' : 'Terisi dari komposisi menu acara (di event); ubah sesuai kenyataan (termasuk pax bonus/promo).'}${promoOf(ev) && promoOf(ev).v.cup ? ` Termasuk <b>${promoOf(ev).v.cup} pax bonus</b> promo ${esc(promoOf(ev).pr.nama)}.` : ''}</p>
         <div class="f3">${ms.map(m => `<label>${esc(m.nama)} (pax)${inp('pakai.' + m.id, F.pakai[m.id] || '', 'data-t="int" inputmode="numeric"')}</label>`).join('') || '<p class="hint">Belum ada menu.</p>'}</div>
+        <div class="f2"><label>Cup yang benar-benar habis <span class="mini">(opsional)</span>${inp('cupHabis', F.cupHabis || '', 'data-t="int" inputmode="numeric" placeholder="mis. 92"')}</label><p class="hint" style="align-self:end;margin:0">Catatan untuk menilai apakah jumlah pax paket pas (sisa pax diserahkan ke pengantin).</p></div>
       </fieldset>
       <fieldset${dis}>${n0((no++) + '. ' + (akt ? 'Belanja & biaya event' : 'Biaya event'))}${biayaLines(akt)}</fieldset>
       ${akt ? `<fieldset${dis}>${n0((no++) + '. Sisa bahan yang dijual')}${sisaLines()}</fieldset>` : ''}`;
@@ -1096,7 +1179,7 @@ function vClosingForm(id) {
   function biayaLines(akt) { // V17: tabel ringkas – satu baris per belanja/biaya, judul kolom sekali, total di bawah
     if (!F.biaya.length) F.biaya.push({ ket: '', n: '', dompet: 'tunai' });
     const adaEst = (ev.estBiaya || []).some(x => (x.ket || '').trim() || num(x.n)), sudahEst = F.biaya.some(x => x.est != null);
-    const ds = dompetList(), d0 = F.biaya[0].dompet || 'tunai', sama = F.biaya.every(b => (b.dompet || 'tunai') === d0);
+    const ds = dompetB(), d0 = F.biaya[0].dompet || 'tunai', sama = F.biaya.every(b => (b.dompet || 'tunai') === d0);
     if (perBaris === null || !sama) perBaris = perBaris || !sama;
     const JN = [['', 'Biasa'], ['habis', 'Habis pakai'], ['lagi', 'Dipakai lagi']], pb = perBaris;
     return `${adaEst && !sudahEst && !F.final ? '<div class="box info">Event ini punya perkiraan biaya. <button class="btn sm" data-a="ambilest">Ambil perkiraan dari event</button></div>' : ''}
@@ -1104,11 +1187,12 @@ function vClosingForm(id) {
     <table class="tbl bya"><colgroup><col><col style="width:108px">${pb ? '<col style="width:120px">' : ''}<col style="width:116px"><col style="width:42px"></colgroup>
     <thead><tr><th>Keterangan</th><th class="r">Nominal (Rp)</th>${pb ? '<th>Dibayar dari</th>' : ''}<th>Jenis</th><th></th></tr></thead><tbody>
     ${F.biaya.map((b, i) => `<tr><td>${inp('biaya.' + i + '.ket', b.ket, `placeholder="${akt ? 'mis. susu, cup, es batu, transport' : 'mis. transport, es batu, parkir'}"`)}${b.est != null ? `<div class="mini" style="margin-top:3px">Perkiraan di event: <b>${rp(num(b.est))}</b></div>` : ''}${b.alat === 'lagi' ? `<div class="mini" style="margin-top:3px"><span class="chip warn">→ Peralatan</span> tidak dihitung biaya event${b.alatId && byId('peralatan', b.alatId) ? ` · <a href="#/operation/peralatan/${esc(b.alatId)}">lihat</a>` : ''}</div>` : ''}</td>
-      <td>${inRp('biaya.' + i + '.n', b.n)}</td>${pb ? `<td>${dompetSel('biaya.' + i + '.dompet', b.dompet || 'tunai')}</td>` : ''}
+      <td>${inRp('biaya.' + i + '.n', b.n)}</td>${pb ? `<td>${dompetSel('biaya.' + i + '.dompet', b.dompet || 'tunai', 1)}</td>` : ''}
       <td><select data-f="biaya.${i}.alat">${JN.map(([v, l]) => opt(v, l, (b.alat || '') === v)).join('')}</select></td>
       <td><button class="btn x" data-a="rmb" data-i="${i}" aria-label="Hapus biaya" style="width:34px;min-height:34px">×</button></td></tr>`).join('')}</tbody>
     <tfoot><tr><td>Total ${akt ? 'belanja &amp; biaya event' : 'biaya event'}<div class="mini" style="font-weight:600">dihitung di laba</div></td><td class="r" id="btot"></td><td colspan="${pb ? 3 : 2}"></td></tr><tr id="balat-r"><td style="font-weight:600">Masuk Peralatan<div class="mini">dipakai lagi, bukan biaya event</div></td><td class="r" id="balat" style="font-weight:600"></td><td colspan="${pb ? 3 : 2}"></td></tr></tfoot></table>
     <div class="row" style="margin-top:10px"><button class="btn" data-a="addb">+ Tambah ${akt ? 'belanja/biaya' : 'biaya'}</button></div>
+    ${picOpsi().length ? '<div class="box info" style="margin-top:8px">Event ini memakai <b>Dana PIC</b>. Belanja yang dibayar dari dana yang sudah ditransfer ke PIC pilih “Dibayar dari: Dana PIC …” (centang “beda per baris” bila campur). Baris itu tidak dicatat lagi di Kas; sisa/kekurangan diselesaikan di event.</div>' : ''}
     <p class="hint">${akt ? 'Masukkan semua belanja untuk event ini (bahan, kemasan, stiker, es) dan biaya operasional (transport, dll.). Tercatat otomatis di Kas – jangan dicatat lagi di Kas manual.' : 'Belanja bahan baku tidak diisi di sini (sudah masuk lewat HPP). Catat belanja bahan di Finance › Kas.'} Jenis: <b>Biasa</b> = belanja/biaya event; <b>Habis pakai</b> = alat dadakan untuk event ini saja (tetap biaya event); <b>Dipakai lagi</b> = alat untuk event berikutnya (masuk Peralatan, tidak dihitung biaya event).</p>`;
   }
   function biayaTot() { const bt = $('#btot'), ba = $('#balat'), br = $('#balat-r'); if (!bt) return; const t = F.biaya.filter(biayaHitung).reduce((a, b) => a + num(b.n), 0), al = F.biaya.filter(b => !biayaHitung(b)).reduce((a, b) => a + num(b.n), 0); bt.textContent = rp(t); ba.textContent = rp(al); br.hidden = !al; }
@@ -1117,7 +1201,7 @@ function vClosingForm(id) {
     const paket = ev.jenis === 'paket' && (ev.paketId || num(ev.harga));
     if (!est.length && !paket) return '';
     const k = paket ? perkiraan(ev) : null, akt = h.mode === 'aktual';
-    const keluarAkt = h.omzet - h.laba, estB = estTot(ev);
+    const keluarAkt = h.omzet - h.laba, estB = estTot(ev) + (k ? k.komisi + k.biayaBonus : 0); // Online V1.1: + fee/komisi mitra & biaya bonus promo
     const row = (l, p, a, lebihBaik, sub) => { const d = a - p; return `<tr${sub ? ' class="pvsub"' : ''}><td>${l}</td><td class="r">${rp(p)}</td><td class="r">${rp(a)}</td><td class="r ${d === 0 ? '' : (lebihBaik ? d > 0 : d < 0) ? 'pos' : 'neg'}">${d === 0 ? '—' : (d > 0 ? '+' : '−') + rp(Math.abs(d))}</td></tr>`; };
     const lines = F.biaya.filter(b => b.est != null).map(b => row('• termasuk ' + esc(b.ket || 'Biaya') + (b.alat === 'lagi' ? ' (ke Peralatan)' : ''), num(b.est), biayaHitung(b) ? num(b.n) : 0, false, 1)).join(''); // V17: rincian dari baris di atasnya, bukan baris terpisah
     let rows = '';
@@ -1165,7 +1249,9 @@ function vClosingForm(id) {
         ${F.tunai.cara !== 'cup' && h.omzetT && h.nilaiMenuT !== h.omzetT ? `<div class="box warn" style="margin-top:8px">Nilai menu tunai (${rp(h.nilaiMenuT)}) ≠ uang tunai (${rp(h.omzetT)}), selisih ${rp(h.omzetT - h.nilaiMenuT)}.</div>` : ''}${pemb}${pvBox(h)}`;
     } else {
       el.innerHTML = `<h3>Hasil closing</h3><div class="sum"><div><span>Penjualan</span><b>${rp(h.penjualan)}</b></div><div class="sub"><span>${esc(h.sumber)}</span><span></span></div>
-        ${akt ? `<div><span>Sisa bahan dijual</span><b>${rp(h.sisaJual)}</b></div><div class="tot" style="font-size:15px"><span>Total pemasukan</span><span>${rp(h.omzet)}</span></div><div><span>Belanja & biaya event</span><b>− ${rp(h.biaya)}</b></div>` : `<div><span>HPP (modal bahan, ${h.cup} ${h.jenis === 'percup' ? 'cup' : 'pax'})</span><b>− ${rp(h.hpp)}</b></div><div><span>Biaya event</span><b>− ${rp(h.biaya)}</b></div>`}
+        ${akt ? `<div><span>Sisa bahan dijual</span><b>${rp(h.sisaJual)}</b></div><div class="tot" style="font-size:15px"><span>Total pemasukan</span><span>${rp(h.omzet)}</span></div><div><span>Belanja & biaya event</span><b>− ${rp(h.biayaLain)}</b></div>` : `<div><span>HPP (modal bahan, ${h.cup} ${h.jenis === 'percup' ? 'cup' : 'pax'})</span><b>− ${rp(h.hpp)}</b></div><div><span>Biaya event</span><b>− ${rp(h.biayaLain)}</b></div>`}
+        ${h.km ? `<div><span>${h.km.cara === 'reseller' ? 'Fee reseller' : 'Komisi referral'} ${esc(h.km.nama)} (${fQ(h.km.pct)}%)</span><b>− ${rp(h.komisi)}</b></div>` : ''}
+        ${num(F.cupHabis) ? `<div class="sub"><span>Cup benar-benar habis</span><span>${num(F.cupHabis)} dari ${fQ(h.cup)} pax${h.cup - num(F.cupHabis) > 0 ? ' · sisa ' + fQ(h.cup - num(F.cupHabis)) : ''}</span></div>` : ''}
         <div class="tot"><span>Laba event</span><span class="${sign(h.laba)}">${rp(h.laba)}</span></div><div class="sub"><span>Persentase laba dari pemasukan</span><span>${pct(h.laba, h.omzet)}</span></div></div>${pemb}${pvBox(h)}`;
     }
   }
@@ -1201,7 +1287,7 @@ function vClosingForm(id) {
       rec.final = true; rec.tglClosing = today(); rec.snapshot = h.ctx;
     }
     rec.biaya.forEach(b => { if (b.alat === 'lagi' && num(b.n)) { if (!b.alatId) b.alatId = uid('AL'); } else delete b.alatId; if (!b.alat) delete b.alat; });
-    rec.hasil = { mode: h.mode, omzet: h.omzet, hpp: h.hpp, biaya: h.biaya, laba: h.laba, cup: h.cup, hppResep: h.hppResep, penjualan: h.penjualan, sisaJual: h.sisaJual, ...(h.jenis === 'percup' ? { omzetQris: h.omzetQ, omzetTunai: h.omzetT, piutang: h.piutang, piutangBelum: h.piutangBelum, potQris: h.pot, sewa: h.sewa, ...(h.bagi ? { bagiHasil: h.bagi, bagiPct: h.bhPct } : {}), cupQris: h.cupQ, cupTunai: h.cupT, cupPiutang: h.cupP, cupTunaiCampuran: F.tunai.cara === 'cup' ? h.cupTunai : 0 } : { sumber: h.sumber }) };
+    rec.hasil = { mode: h.mode, omzet: h.omzet, hpp: h.hpp, biaya: h.biaya, laba: h.laba, cup: h.cup, hppResep: h.hppResep, penjualan: h.penjualan, sisaJual: h.sisaJual, ...(num(F.cupHabis) ? { cupHabis: num(F.cupHabis) } : {}), ...(h.komisi ? { komisi: h.komisi } : {}), ...(h.jenis === 'percup' ? { omzetQris: h.omzetQ, omzetTunai: h.omzetT, piutang: h.piutang, piutangBelum: h.piutangBelum, potQris: h.pot, sewa: h.sewa, ...(h.bagi ? { bagiHasil: h.bagi, bagiPct: h.bhPct } : {}), cupQris: h.cupQ, cupTunai: h.cupT, cupPiutang: h.cupP, cupTunaiCampuran: F.tunai.cara === 'cup' ? h.cupTunai : 0 } : { sumber: h.sumber }) };
     const r = await put('closing', rec, !ex);
     if (!r.ok) { saveErr(r, 'Closing'); if (r.code === 'conflict' || r.code === 'exists') { await loadAll(); dirty = false; rerender(); } return; }
     dirty = false;
@@ -1270,7 +1356,7 @@ ROUTES['finance/hpp'] = () => {
     $('#view').innerHTML = head('Finance', 'HPP &amp; Harga Jual', 'HPP (Harga Pokok Penjualan) = modal bahan per cup, dihitung dari resep di Operation. Di sini Finance menetapkan harga jual.', '<button class="btn pri" data-a="save" id="saveHJ" disabled>Simpan harga</button>') + `
     <div class="grid">
     ${lst('hpp', { unit: 'menu',
-      rows: D.menu, groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', x => x.aktif !== false], ['non', 'Nonaktif', x => x.aktif === false]] }], cari: m => m.nama, ph: 'Cari menu…', sort: ['nama', 1], done: calc,
+      rows: menuJual(), groups: [{ def: 'semua', opts: [['semua', 'Semua'], ['aktif', 'Aktif', x => x.aktif !== false], ['non', 'Nonaktif', x => x.aktif === false]] }], cari: m => m.nama, ph: 'Cari menu…', sort: ['nama', 1], done: calc,
       cols: [{ k: 'nama', l: 'Menu', v: m => m.nama }, { k: 'hpp', l: 'HPP / cup', r: 1, v: m => { const h = hppMenu(m); return h.ada ? h.hpp : null; }, d0: -1 }, { k: 'hj', l: 'Harga jual (Rp)', w: '170px', v: hjN, d0: -1 }, { k: 'ut', l: 'Untung kotor / cup', r: 1, v: m => hjN(m) ? hjN(m) - hppMenu(m).hpp : null, d0: -1 }, { k: 'pc', l: 'Persentase modal', r: 1, v: m => hjN(m) ? hppMenu(m).hpp / hjN(m) : null }, { k: 'st', l: '' }],
       row: m => `<tr data-row="${esc(m.id)}"><td><a href="#/operation/menu/${esc(m.id)}"><b>${esc(m.nama)}</b></a>${m.aktif === false ? ' <span class="chip dark">Nonaktif</span>' : ''}</td><td class="r" data-c="hpp"></td><td><input data-hj="${esc(m.id)}" inputmode="numeric" value="${fN(HJ[m.id] ?? m.harga)}"></td><td class="r" data-c="ut"></td><td class="r" data-c="pc"></td><td data-c="st"></td></tr>`,
       empty0: '<div class="empty">Belum ada menu. Isi di Operation › Menu &amp; Resep.</div>'
@@ -1286,7 +1372,7 @@ ROUTES['finance/hpp'] = () => {
     calc();
   }
   function calc() {
-    D.menu.forEach(m => {
+    menuJual().forEach(m => {
       const tr = $(`tr[data-row="${CSS.escape(m.id)}"]`); if (!tr) return;
       const h = hppMenu(m), hj = num(HJ[m.id] ?? m.harga);
       tr.querySelector('[data-c=hpp]').innerHTML = h.ada ? rp(h.hpp) : '—';
@@ -1395,7 +1481,7 @@ window.addEventListener('message', async e => {
 const DOMPET_DEF = [{ id: 'bca', nama: 'Rekening BCA', saldoAwal: '', tglSaldoAwal: '' }, { id: 'gopay', nama: 'Saldo GoPay Merchant', saldoAwal: '', tglSaldoAwal: '' }, { id: 'tunai', nama: 'Kas tunai', saldoAwal: '', tglSaldoAwal: '' }];
 const dompetList = () => { const d = (KASDOC.data && KASDOC.data.dompet) || []; return DOMPET_DEF.map(x => ({ ...x, ...(d.find(y => y.id === x.id) || {}) })); };
 const PRIBADI = { sumbangan: 'Pribadi – sumbangan', talangan: 'Pribadi – talangan' };
-const dompetNama = id => id === 'pribadi' ? 'Dana pribadi pemilik (bukan uang Monza)' : PRIBADI[id] || (dompetList().find(d => d.id === id) || { nama: id || '—' }).nama;
+const dompetNama = id => id === 'pribadi' ? 'Dana pribadi pemilik (bukan uang Monza)' : /^pic:/.test(id || '') ? 'Dana ' + (PIC_NAMA[id.slice(4)] || 'PIC') + ' (sudah ditransfer)' : PRIBADI[id] || (dompetList().find(d => d.id === id) || { nama: id || '—' }).nama;
 const KAT_KELUAR = { bahan: 'Belanja bahan', pemasaran: 'Pemasaran', operasional: 'Operasional lain', penarikan: 'Penarikan pemilik / bagi hasil' };
 const KAT_MASUK = { modal: 'Setoran modal', lain: 'Pemasukan lain' };
 const KAT_BIAYA_LUAR = ['Beli aset', 'Perbaikan/servis', 'Pemasaran', 'Operasional lain']; // mengurangi laba bersih
@@ -1416,9 +1502,19 @@ function kasAuto() {
       if (h.bagi) out.push({ key: 'cl:' + c.id + ':bh', auto: 'Closing', tgl: tg, jenis: 'keluar', dompet: c.sewaDompet || 'bca', kategori: 'Biaya event', n: h.bagi, ket: nm + ' · bagi hasil panitia ' + fQ(h.bhPct) + '%', link, ev: true });
       if (h.sewa) out.push({ key: 'cl:' + c.id + ':s', auto: 'Closing', tgl: tg, jenis: 'keluar', dompet: c.sewaDompet || 'bca', kategori: 'Biaya event', n: h.sewa, ket: nm + ' · sewa booth', link, ev: true });
     }
-    (c.biaya || []).forEach((b, i) => { if (num(b.n) && biayaHitung(b)) out.push({ key: 'cl:' + c.id + ':b' + i, auto: 'Closing', tgl: tg, jenis: 'keluar', dompet: b.dompet || 'tunai', kategori: 'Biaya event', n: num(b.n), ket: nm + ' · ' + (b.ket || 'biaya'), link, ev: true }); });
+    (c.biaya || []).forEach((b, i) => { if (num(b.n) && biayaHitung(b) && !/^pic:/.test(b.dompet || '')) out.push({ key: 'cl:' + c.id + ':b' + i, auto: 'Closing', tgl: tg, jenis: 'keluar', dompet: b.dompet || 'tunai', kategori: 'Biaya event', n: num(b.n), ket: nm + ' · ' + (b.ket || 'biaya'), link, ev: true }); });
     if (h.mode === 'aktual') (c.sisa || []).forEach((b, i) => { if (num(b.n)) out.push({ key: 'cl:' + c.id + ':sj' + i, auto: 'Closing', tgl: tg, jenis: 'masuk', dompet: b.dompet || 'tunai', kategori: 'Penjualan sisa bahan', n: num(b.n), ket: nm + ' · ' + (b.ket || 'sisa bahan'), link }); });
     (c.piutang || []).forEach((p, i) => { if (!p.lunas) return; const m = h.ctx[p.menuId], n = num(p.n) || (m ? num(p.cup) * m.harga : 0); if (n) out.push({ key: 'cl:' + c.id + ':pi' + i, auto: 'Closing', tgl: p.tglLunas || tg, jenis: 'masuk', dompet: p.dompet || 'tunai', kategori: 'Pelunasan penjualan', n, ket: nm + ' · dibayar ' + (p.nama || ''), link }); });
+  });
+  D.events.forEach(e => { // Online V1.1: dana PIC, komisi mitra, bagi laba ke UPS
+    const lk = '#/commerce/event/' + e.id, nm = e.nama || e.id;
+    Object.entries(e.danaPic || {}).forEach(([k, d]) => {
+      if (!d || !num(d.n) || !d.tgl) return;
+      out.push({ key: 'ev:' + e.id + ':pic:' + k, auto: 'Event', tgl: d.tgl, jenis: 'keluar', dompet: d.dompet || 'bca', kategori: 'Dana PIC event', n: num(d.n), ket: nm + ' · transfer ke ' + (d.nama || PIC_NAMA[k] || 'PIC'), link: lk });
+      const b = d.beres; if (b && b.tgl && numS(b.n)) out.push({ key: 'ev:' + e.id + ':pic:' + k + ':b', auto: 'Event', tgl: b.tgl, jenis: numS(b.n) > 0 ? 'masuk' : 'keluar', dompet: b.dompet || 'bca', kategori: numS(b.n) > 0 ? 'Pengembalian sisa dana PIC' : 'Kekurangan dana PIC', n: Math.abs(numS(b.n)), ket: nm + ' · ' + (d.nama || PIC_NAMA[k] || 'PIC'), link: lk });
+    });
+    if (e.mitraBayar && e.mitraBayar.tgl && num(e.mitraBayar.n)) out.push({ key: 'ev:' + e.id + ':komisi', auto: 'Event', tgl: e.mitraBayar.tgl, jenis: 'keluar', dompet: e.mitraBayar.dompet || 'bca', kategori: 'Komisi mitra', n: num(e.mitraBayar.n), ket: nm + ' · ' + ((e.mitra && e.mitra.nama) || 'mitra'), link: lk });
+    const bb = e.bagiLaba && e.bagiLaba.bayar; if (bb && bb.tgl && numS(bb.n)) out.push({ key: 'ev:' + e.id + ':bagilaba', auto: 'Event', tgl: bb.tgl, jenis: numS(bb.n) > 0 ? 'keluar' : 'masuk', dompet: bb.dompet || 'bca', kategori: numS(bb.n) > 0 ? 'Bagi laba ke UPS' : 'Bagi rugi dari UPS', n: Math.abs(numS(bb.n)), ket: nm, link: lk });
   });
   D.peralatan.forEach(a => {
     const src = a.dompet || 'bca', lk = '#/operation/peralatan/' + a.id;
@@ -1702,6 +1798,19 @@ const lapCharts = (Rg, L, w2 = 440) => {
   const jen = `<div class="card"><h3>Paket (wedding) vs Per cup</h3>${legend([[GC.omzet, 'Omzet'], [GC.laba, 'Laba event']])}${L.jen.length ? hChart({ labels: L.jen.map(x => x.l), tips: L.jen.map(x => x.l + ' · ' + x.n + ' event'), series: [{ n: 'Omzet', c: GC.omzet, d: L.jen.map(x => x.omzet) }, { n: 'Laba event', c: GC.laba, cf: lc, d: L.jen.map(x => x.laba) }], w: w2, aria: 'Perbandingan paket dan per cup' }) + `<p class="mini" style="margin:4px 0 0">${L.jen.map(x => x.l + ': ' + x.n + ' event, margin ' + pct(x.laba, x.omzet)).join(' · ')}</p>` : '<p class="mini">Belum ada event yang ditutup di rentang ini.</p>'}</div>`;
   return { tren, ev, jen };
 };
+// Online V1.1: bagi laba Monza–UPS per event & paket per ukuran cup (laporan)
+function blLap(R) { return R.tutup.map(({ e }) => ({ e, b: bagiLabaHit(e) })).filter(x => x.b); }
+function blLapCard(R, pdf) {
+  const L = blLap(R), t = k => L.reduce((a, x) => a + x.b[k], 0);
+  const rows = L.map(({ e, b }) => `<tr${pdf ? '' : ` class="click" data-go="#/commerce/event/${esc(e.id)}"`}><td>${fDate(e.tanggal, 1)}</td><td>${pdf ? esc(e.nama) : '<b>' + esc(e.nama) + '</b>'}<div class="mini">${esc(KONDISI_BL[b.kondisi] || '')}</div></td><td class="r">${rp(b.laba)}</td><td class="r">${rp(b.monza)}</td><td class="r">${rp(b.ups)}</td><td>${b.bayar ? 'Dibagi ' + fDate(b.bayar.tgl, 1) : b.batas ? 'Belum · batas ' + fDate(b.batas, 1) : 'Belum'}</td></tr>`).join('');
+  const tbl = `<table class="tbl"><thead><tr><th>Tanggal</th><th>Event</th><th class="r">Laba</th><th class="r">Monza</th><th class="r">UPS</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="mini">Belum ada event yang ditutup.</td></tr>'}</tbody>${L.length ? `<tfoot><tr><td colspan="2">Total</td><td class="r">${rp(t('laba'))}</td><td class="r">${rp(t('monza'))}</td><td class="r">${rp(t('ups'))}</td><td></td></tr></tfoot>` : ''}</table>`;
+  return pdf ? tbl : `<div class="card"><h3>Bagi laba Monza – UPS</h3><div class="scroll">${tbl}</div><p class="hint">Aturan A (porsi ${fQ(dec(atur().porsiMonza))}% Monza). Kondisi turun lapangan &amp; honor pengganti diatur di masing-masing event. Pembayaran ke UPS tidak mengurangi laba bersih.</p></div>`;
+}
+function ukuranLapCard(R) {
+  const G = {}; R.tutup.filter(({ e }) => e.jenis !== 'percup').forEach(({ e, c }) => { const pk = byId('paket', e.paketId), u = (pk && pk.ukuranCup) || '6,5 oz', g = G[u] || (G[u] = { n: 0, omzet: 0, laba: 0, alt: 0 }); g.n++; g.omzet += c.hasil.omzet; g.laba += c.hasil.laba; if (e.promoAlt) g.alt++; });
+  const K = Object.keys(G).sort();
+  return `<div class="card"><h3>Paket per ukuran cup</h3>${K.length ? `<table class="tbl"><thead><tr><th>Ukuran</th><th class="r">Event</th><th class="r">Omzet</th><th class="r">Laba</th></tr></thead><tbody>${K.map(u => `<tr><td>${esc(u)}${G[u].alt ? `<div class="mini">${G[u].alt} event memilih bonus cup 4 oz</div>` : ''}</td><td class="r">${G[u].n}</td><td class="r">${rp(G[u].omzet)}</td><td class="r ${sign(G[u].laba)}">${rp(G[u].laba)}</td></tr>`).join('')}</tbody></table>` : '<p class="hint" style="margin:0">Belum ada event paket yang ditutup.</p>'}<p class="hint">Untuk memantau apakah klien pindah dari cup 6,5 oz ke 4 oz. Ukuran diambil dari data paket (Commerce › Paket Booth).</p></div>`;
+}
 ROUTES['finance/laporan'] = (_id, q) => {
   const Rg = rentangDari(q, 'laporan'), judul = Rg.label;
   const L = lapData(Rg), R = L.R, sz = Rg.z > today() ? today() : Rg.z, s = saldoDompet(sz), ds = dompetList();
@@ -1727,9 +1836,10 @@ ROUTES['finance/laporan'] = (_id, q) => {
   ${grafikHead('laporan')}
   <div id="grafik" class="gwrap"${grafikTampil('laporan') ? '' : ' hidden'}>${C.tren}<div class="g2" style="align-items:start">${C.ev}${C.jen}</div></div>
   <section class="bento" style="margin-top:16px"><article class="tile c12"><h2 style="margin:0">Laba per event</h2><div class="scroll">${evTbl}</div></article></section>
+  <div class="g2" style="margin-top:16px;align-items:start">${blLapCard(R)}${ukuranLapCard(R)}</div>
   <div class="g2" style="margin-top:16px;align-items:start">
     <div class="card"><h3>Rincian laba bersih</h3><div class="sum"><div><span>Laba dari event</span><b>${rp(R.labaEvent)}</b></div>${KAT_BIAYA_LUAR.map(k => `<div><span>${k}</span><b>− ${rp(R.luar[k])}</b></div>`).join('')}<div class="tot"><span>Laba bersih</span><span class="${sign(R.labaBersih)}">${rp(R.labaBersih)}</span></div></div>
-      <p class="hint">Sebagai informasi (tidak mengurangi laba): belanja bahan ${rp(R.bahan)} – sudah masuk lewat HPP; penarikan pemilik / bagi hasil ${rp(R.penarikan)}; setoran modal & pemasukan lain ${rp(R.masukLain)}; ganti talangan pemilik ${rp(R.gantiTal)}. Alat sumbangan pemilik tidak mengurangi laba. Pembagian keuntungan diatur di luar aplikasi.</p></div>
+      <p class="hint">Sebagai informasi (tidak mengurangi laba): belanja bahan ${rp(R.bahan)} – sudah masuk lewat HPP; penarikan pemilik / bagi hasil ${rp(R.penarikan)}; setoran modal & pemasukan lain ${rp(R.masukLain)}; ganti talangan pemilik ${rp(R.gantiTal)}. Alat sumbangan pemilik tidak mengurangi laba. Pembagian laba Monza–UPS ada di tabel Bagi laba (per event).</p></div>
     <div class="grid"><div class="card"><h3>Saldo dompet per ${fDate(sz, 1)}</h3><div class="sum">${ds.map(d => `<div><span>${esc(d.nama)}</span><b class="${sign(s[d.id])}">${rp(s[d.id])}</b></div>`).join('')}<div class="tot"><span>Total</span><span>${rp(sumv(s))}</span></div></div></div>
       ${tal.length ? `<div class="card"><h3>Talangan pemilik belum diganti</h3><div class="sum">${tal.map(a => `<div><span>${esc(a.nama)} · ${fDate(a.tglBeli, 1)}</span><b>${rp(num(a.harga))}</b></div>`).join('')}<div class="tot"><span>Total utang Monza ke pemilik</span><span>${rp(tal.reduce((s, a) => s + num(a.harga), 0))}</span></div></div></div>` : ''}
       <div class="card"><h3>Tagihan & penjualan belum dibayar (saat ini)</h3>${tagih.length || piut.length ? `<div class="sum">${tagih.map(x => `<div><span>${esc(x.no)} · ${esc(x.eo || '')}</span><b>${rp(invTot(x) - invPaid(x))}</b></div>`).join('')}${piut.map(p => `<div><span>${esc(p.ket)}</span><b>${rp(p.n)}</b></div>`).join('')}</div>` : '<p class="hint" style="margin:0">Semua sudah dibayar.</p>'}</div></div>
@@ -1754,6 +1864,7 @@ ROUTES['finance/laporan'] = (_id, q) => {
       <div class="pb"></div>
       <h2>Laba bersih</h2><table>${row('Laba dari event', rp(R.labaEvent))}${KAT_BIAYA_LUAR.map(k => row(k, '− ' + rp(R.luar[k]))).join('')}${row('Laba bersih', rp(R.labaBersih), 'tot')}</table>
       <p class="m">Informasi: belanja bahan ${rp(R.bahan)} (sudah lewat HPP); penarikan pemilik / bagi hasil ${rp(R.penarikan)}; setoran modal & pemasukan lain ${rp(R.masukLain)}.</p>
+      <h2>Bagi laba Monza – UPS</h2>${blLapCard(R, 1)}
       <h2>Saldo dompet per ${fDate(sz)}</h2><table>${ds.map(d => row(esc(d.nama), rp(s[d.id]))).join('')}${row('Total', rp(sumv(s)), 'tot')}</table>
       ${tal.length ? `<h2>Talangan pemilik belum diganti</h2><table>${tal.map(a => row(esc(a.nama) + ' · ' + fDate(a.tglBeli), rp(num(a.harga)))).join('')}${row('Total', rp(tal.reduce((s, a) => s + num(a.harga), 0)), 'tot')}</table>` : ''}
       <h2>Tagihan & penjualan belum dibayar</h2><table>${tagih.map(x => row(esc(x.no) + ' · ' + esc(x.eo || '') + ' · ' + esc(x.acara || ''), rp(invTot(x) - invPaid(x)))).join('')}${piut.map(p => row(esc(p.ket), rp(p.n))).join('')}${tagih.length || piut.length ? '' : row('Tidak ada', '')}</table>
@@ -1908,10 +2019,13 @@ async function klienBaruDari(T) { // simpan EO yang diketik sebagai klien baru, 
 }
 
 // ---- Promo ----
-const BENTUK = { cup: 'Gratis pax', rp: 'Potongan rupiah', persen: 'Potongan persen' };
-const promoTxt = pr => pr.bentuk === 'cup' ? 'gratis ' + num(pr.nilai) + ' pax' : pr.bentuk === 'persen' ? 'potongan ' + fQ(dec(pr.nilai)) + '%' : 'potongan ' + rp(num(pr.nilai));
+const BENTUK = { cup: 'Gratis pax', rp: 'Potongan rupiah', persen: 'Potongan persen', bonus: 'Bonus barang / layanan' }; // Online V1.1: bonus (mis. stiker custom, showcase mitra)
+const UKURAN_CUP = ['6,5 oz', '4 oz'];
+const is4oz = m => /4\s*oz/i.test(((m && m.ukuran) || '') + ' ' + ((m && m.nama) || ''));
+const promoTxt = pr => pr.bentuk === 'bonus' ? 'bonus ' + (pr.isiBonus || pr.nama) : pr.bentuk === 'cup' ? 'gratis ' + num(pr.nilai) + ' pax' + (num(pr.alt4oz) ? ' (non-wedding boleh ' + num(pr.alt4oz) + ' cup 4 oz)' : '') : pr.bentuk === 'persen' ? 'potongan ' + fQ(dec(pr.nilai)) + '%' : 'potongan ' + rp(num(pr.nilai));
 function promoNilai(pr, harga, pk) { // nilai promo dalam rupiah (untuk memilih yang terbesar)
   if (!pr) return { rp: 0, cup: 0, pot: 0, perCup: 0 };
+  if (pr.bentuk === 'bonus') return { rp: 0, cup: 0, pot: 0, perCup: 0, biaya: num(pr.nilai) };
   if (pr.bentuk === 'cup') { const h = pk ? hitPaket(pk) : null, per = h && h.cup && h.harga ? h.harga / h.cup : 0, c = num(pr.nilai); return { rp: Math.round(c * per), cup: c, pot: 0, perCup: per }; }
   let pot = pr.bentuk === 'persen' ? Math.round(num(harga) * Math.min(100, dec(pr.nilai)) / 100) : num(pr.nilai);
   if (num(harga)) pot = Math.min(pot, num(harga));
@@ -1927,11 +2041,23 @@ function promoCocok(T) {
     .map(pr => ({ pr, v: promoNilai(pr, base, pk) })).sort((a, b) => b.v.rp - a.v.rp || b.v.cup - a.v.cup);
 }
 function setPromo(T) { if (T.jenis === 'percup') { T.promoId = ''; return []; } const c = promoCocok(T); T.promoId = T.promoOff ? '' : (c[0] ? c[0].pr.id : ''); return c; }
-function promoOf(T) { const pr = T.promoId && byId('promo', T.promoId); return pr ? { pr, v: promoNilai(pr, dasarHarga(T), byId('paket', T.paketId)) } : null; }
-const promoLine = P => P.pr.bentuk === 'cup' ? { d: 'Bonus promo: Free ' + P.v.cup + ' Pax', q: '1', h: '0' } : { d: 'Potongan promo ' + P.pr.nama, q: '1', h: String(-P.v.pot) };
+function promoOf(T) {
+  const pr = T.promoId && byId('promo', T.promoId); if (!pr) return null;
+  const v = promoNilai(pr, dasarHarga(T), byId('paket', T.paketId));
+  if (pr.bentuk === 'cup' && T.promoAlt && num(pr.alt4oz)) { v.cup = num(pr.alt4oz); v.alt = true; } // Online V1.1: non-wedding memilih cup 4 oz
+  return { pr, v };
+}
+const promoLine = P => P.pr.bentuk === 'bonus' ? { d: 'Bonus promo: ' + (P.pr.isiBonus || P.pr.nama), q: '1', h: '0' } : P.pr.bentuk === 'cup' ? { d: 'Bonus promo: Free ' + P.v.cup + (P.v.alt ? ' Cup 4 oz' : ' Pax'), q: '1', h: '0' } : { d: 'Potongan promo ' + P.pr.nama, q: '1', h: String(-P.v.pot) };
+function bonusSebar(T, P, komp) { // sebaran pax bonus per menu; bonus 4 oz dibagi rata ke menu 4 oz yang aktif
+  if (!P || !P.v.cup) return {};
+  const m4 = P.v.alt ? menuAktif().filter(is4oz) : [];
+  if (!m4.length) return bonusPakai(komp || komposisiOf(T), P.v.cup);
+  const o = {}, per = Math.floor(P.v.cup / m4.length); let sisa = P.v.cup - per * m4.length;
+  m4.forEach(m => { o[m.id] = per + (sisa > 0 ? 1 : 0); sisa--; }); return o;
+}
 function dealLines(T) { // baris rincian: paket + tambahan + promo (dipakai penawaran, event, invoice)
   const pk = byId('paket', T.paketId), L = [];
-  if (pk || num(T.harga)) { const c = pk ? (kompKhusus(T) ? hitKomp(T).cup : hitPaket(pk).cup) : 0; L.push({ d: pk ? pk.nama + (c && !/cup|pax/i.test(pk.nama) ? ' – ' + c + ' pax' : '') : 'Paket coffee booth', q: '1', h: String(num(T.harga)) }); }
+  if (pk || num(T.harga)) { const c = pk ? (kompKhusus(T) ? hitKomp(T).cup : hitPaket(pk).cup) : 0; L.push({ d: (pk ? pk.nama + (c && !/cup|pax/i.test(pk.nama) ? ' – ' + c + ' pax' : '') : 'Paket coffee booth') + sesiTxt(T), q: '1', h: String(num(T.harga)) }); }
   (T.items || []).filter(it => it.d || num(it.h)).forEach(it => L.push({ d: it.d || 'Tambahan', q: String(num(it.q) || 1), h: String(numS(it.h)) }));
   const P = promoOf(T); if (P) L.push(promoLine(P));
   return L;
@@ -1950,13 +2076,145 @@ function bonusPakai(komp, cup) { // sebar cup bonus sesuai komposisi (event atau
   let sisa = cup; rows.forEach(k => { const n = Math.floor(cup * num(k.cup) / tot); o[k.menuId] = (o[k.menuId] || 0) + n; sisa -= n; });
   const big = rows.reduce((a, b) => num(b.cup) > num(a.cup) ? b : a); o[big.menuId] += sisa; return o;
 }
+// ---------- Online V1.1: mitra/referral, dua sesi, dana PIC, bagi laba Monza–UPS ----------
+const CARA_MITRA = { reseller: 'Reseller (mitra membayar Monza, fee)', referral: 'Referral (klien membayar Monza, komisi)' };
+const pctMitra = cara => dec(atur()[cara === 'reseller' ? 'resellerPct' : 'referralPct']);
+function komisiInfo(T, dasar) { // fee/komisi mitra = % × total tagihan paket (bonus promo Rp 0 tidak menambah dasar)
+  const m = T && T.mitra; if (!m || !m.klienId) return null;
+  const k = byId('klien', m.klienId), p = dec(m.pct); if (!p) return null;
+  return { nama: k ? k.nama : (m.nama || '?'), cara: m.cara === 'reseller' ? 'reseller' : 'referral', pct: p, dasar: Math.max(0, dasar || 0), n: Math.round(Math.max(0, dasar || 0) * p / 100) };
+}
+const komisiDasar = ev => { const inv = evInvoice(ev); return inv ? (inv.batal ? 0 : invTot(inv)) : linesTot(dealLines(ev)); };
+function komisiStatus(ev) { // sudah / siap / tunggu / batal
+  const km = komisiInfo(ev, komisiDasar(ev)); if (!km) return null;
+  const inv = evInvoice(ev), st = evState(ev);
+  if (ev.mitraBayar && ev.mitraBayar.tgl) return { km, st: 'sudah' };
+  if (st === 'batal' || (inv && inv.batal)) return { km, st: 'batal' };
+  const lunas = !!inv && invTot(inv) > 0 && invPaid(inv) >= invTot(inv);
+  return { km, st: (st === 'ditutup' || st === 'closing') && lunas ? 'siap' : 'tunggu', lunas };
+}
+const sesiTxt = T => T && T.duaSesi && Array.isArray(T.sesi) && T.sesi.some(x => (x.nama || '').trim()) ? ' – dua sesi (' + T.sesi.map(x => (x.nama || '').trim()).filter(Boolean).join(' & ') + ')' : '';
+const sesiDetail = T => T && T.duaSesi && Array.isArray(T.sesi) ? T.sesi.filter(x => (x.nama || '').trim() || x.jam || num(x.pax)).map(x => [(x.nama || 'Sesi').trim(), x.jam, num(x.pax) ? num(x.pax) + ' pax' : ''].filter(Boolean).join(' ')).join(' · ') : '';
+function sesiFs(T, dis = '') {
+  if (T.duaSesi && (!Array.isArray(T.sesi) || !T.sesi.length)) T.sesi = [{ nama: 'Akad', jam: '', pax: '' }, { nama: 'Resepsi', jam: '', pax: '' }];
+  return `<fieldset${dis}><legend>Sesi layanan</legend>
+    <label class="chk"><input type="checkbox" data-f="duaSesi"${T.duaSesi ? ' checked' : ''}> Dibagi dua sesi (satu lokasi, satu hari – mis. akad &amp; resepsi, coffee break 1 &amp; 2)</label>
+    ${T.duaSesi ? T.sesi.map((x, i) => `<div class="f3"><label>Sesi ${i + 1}${inp('sesi.' + i + '.nama', x.nama || '', 'placeholder="mis. Akad"')}</label><label>Jam${inp('sesi.' + i + '.jam', x.jam || '', 'type="time"')}</label><label>Pax <span class="mini">(opsional)</span>${inp('sesi.' + i + '.pax', x.pax || '', 'data-t="int" inputmode="numeric"')}</label></div>`).join('') : ''}
+    <p class="hint" style="margin:0">Klien membayar jumlah pax, bukan jumlah sesi. Sesi tampil di baris paket penawaran &amp; invoice.</p></fieldset>`;
+}
+const sesiBersih = T => { if (!T.duaSesi) { delete T.duaSesi; delete T.sesi; } else T.sesi = (T.sesi || []).map(x => ({ nama: (x.nama || '').trim(), jam: x.jam || '', pax: String(num(x.pax) || '') })); };
+function mitraFs(T, dis = '') {
+  const m = T.mitra || {}, A = atur();
+  return `<fieldset${dis}><legend>Mitra / referral (opsional)</legend>
+    <div class="f3"><label>Mitra (dari daftar Klien/EO)<select data-f="mitra.klienId"><option value="">— tanpa mitra —</option>${[...D.klien].sort((a, b) => a.nama.localeCompare(b.nama)).map(k => opt(k.id, k.nama, m.klienId === k.id)).join('')}</select></label>
+    ${m.klienId ? `<label>Cara kerja sama<select data-f="mitra.cara">${Object.entries(CARA_MITRA).map(([k, v]) => opt(k, v, (m.cara || 'referral') === k)).join('')}</select></label><label>Fee / komisi (%)${inp('mitra.pct', m.pct || '', 'inputmode="decimal"')}</label>` : ''}</div>
+    <p class="hint" style="margin:0">Reseller (mis. Rupa): fee ${fQ(dec(A.resellerPct))}%. Referral: komisi ${fQ(dec(A.referralPct))}%. Dasar = total tagihan paket termasuk tambahan pax (bonus promo tidak dihitung). Dibayar setelah acara selesai dan paket lunas; tidak dibayar bila acara batal. Dihitung sebagai biaya event sebelum laba dibagi. Harga ke klien tetap harga umum.</p></fieldset>`;
+}
+function mitraInput(T, f) { // true bila perlu gambar ulang
+  if (f === 'mitra.klienId') { if (!T.mitra.klienId) { delete T.mitra; return true; } if (!T.mitra.cara) T.mitra.cara = 'referral'; if (!dec(T.mitra.pct)) T.mitra.pct = String(pctMitra(T.mitra.cara)); return true; }
+  if (f === 'mitra.cara') { T.mitra.pct = String(pctMitra(T.mitra.cara)); return true; }
+  return false;
+}
+const mitraBersih = T => { if (!T.mitra || !T.mitra.klienId) { delete T.mitra; return; } const k = byId('klien', T.mitra.klienId); T.mitra = { klienId: T.mitra.klienId, nama: k ? k.nama : (T.mitra.nama || ''), cara: T.mitra.cara === 'reseller' ? 'reseller' : 'referral', pct: String(dec(T.mitra.pct) || pctMitra(T.mitra.cara)) }; };
+// Dana PIC: Monza menalangi biaya event, transfer ke PIC UPS (bahan baku) & PIC Operation Monza (transport, kemasan, peralatan)
+const PIC_NAMA = { ups: 'PIC UPS', monza: 'PIC Operation Monza' };
+const PIC_UNTUK = { ups: 'belanja bahan baku', monza: 'transport, kemasan & peralatan' };
+function picEst(ev) {
+  let kb = null; try { kb = kebutuhan(ev); } catch (e) { kb = null; }
+  const R = kb ? kb.rows : [], sum = f => R.filter(f).reduce((a, r) => a + r.biaya, 0);
+  return { ups: sum(r => r.b.kategori !== 'kemasan'), monza: sum(r => r.b.kategori === 'kemasan') + estTot(ev) };
+}
+function picPakai(ev, k) { // pemakaian dana PIC = baris belanja closing yang dibayar dari dana PIC itu
+  const cl = byId('closing', ev.id), L = cl ? (cl.biaya || []).filter(b => b.dompet === 'pic:' + k && num(b.n)) : [];
+  return { n: L.reduce((a, b) => a + num(b.n), 0), tambahan: L.filter(b => b.est == null), ada: !!cl, final: !!(cl && cl.final) };
+}
+const picAda = ev => Object.values(ev.danaPic || {}).some(d => d && num(d.n));
+const picBelumBeres = ev => Object.entries(ev.danaPic || {}).some(([k, d]) => d && num(d.n) && d.tgl && !(d.beres && d.beres.tgl) && picPakai(ev, k).final);
+// Bagi laba Monza–UPS (aturan A tahap 7): pihak yang tidak turun menanggung biaya barista penggantinya
+const KONDISI_BL = { dua: 'Kedua pihak turun', monza: 'Hanya Monza turun (UPS diganti barista sewaan)', ups: 'Hanya UPS turun (Monza diganti barista sewaan)', tidak: 'Tidak ada yang turun (semua barista sewaan)' };
+function bagiLabaDefault(ev, kondisi) {
+  const h = num(atur().honor), nb = num((byId('paket', ev.paketId) || {}).barista) || 2, slot = nb >= 2 ? h : 0;
+  if (kondisi === 'monza') return { gantiMonza: '', gantiUps: String(slot || '') };
+  if (kondisi === 'ups') return { gantiMonza: String(slot || ''), gantiUps: '' };
+  if (kondisi === 'tidak') return nb >= 2 ? { gantiMonza: String(h), gantiUps: String(h) } : { gantiMonza: String(Math.round(h / 2)), gantiUps: String(Math.round(h / 2)) };
+  return { gantiMonza: '', gantiUps: '' };
+}
+function bagiLabaHit(ev) {
+  const cl = byId('closing', ev.id); if (!cl || !cl.final) return null;
+  const laba = hitClosing(cl, ev).laba, B = ev.bagiLaba || {};
+  const p = (String(B.porsi ?? '').trim() !== '' ? dec(B.porsi) : dec(atur().porsiMonza)) / 100, gM = num(B.gantiMonza), gU = num(B.gantiUps);
+  const L0 = laba + gM + gU, monza = Math.round(L0 * p - gM), ups = laba - monza;
+  const inv = evInvoice(ev), lunasTgl = inv && Array.isArray(inv.pays) ? inv.pays.map(x => x.t || '').sort().pop() || '' : '';
+  const dasarTgl = [cl.tglClosing || '', lunasTgl].sort().pop(), batas = dasarTgl ? plusHari(dasarTgl, 7) : '';
+  return { laba, p, gM, gU, L0, monza, ups, kondisi: B.kondisi || 'dua', bayar: B.bayar && B.bayar.tgl ? B.bayar : null, batas };
+}
+const bagiLabaPerlu = ev => { const b = bagiLabaHit(ev); return !!b && !b.bayar && (!!ev.bagiLaba || (ev.tanggal || '') >= atur().snkMulai); };
+function picFs(F, ro) {
+  const E = picEst(F), ds = dompetList(); F.danaPic = F.danaPic || {};
+  const dsel = (f, v) => `<select data-f="${f}">${ds.map(x => opt(x.id, x.nama, (v || 'bca') === x.id)).join('')}</select>`;
+  return `<fieldset${ro ? ' disabled' : ''}><legend>Dana PIC (Monza menalangi biaya event)</legend>
+    <p class="hint" style="margin:0">Monza mentransfer dana sesuai estimasi ke tiap PIC. Setelah event, Operation mencatat belanja di Closing dengan “Dibayar dari: Dana PIC …”, lalu sisa atau kekurangan diselesaikan di sini. Transfer dan penyelesaian tercatat otomatis di Kas (bukan biaya; biaya event tetap dari Closing).</p>
+    ${['ups', 'monza'].map(k => { const d = F.danaPic[k] || {};
+      return `<div class="card flat" style="padding:10px 12px;display:grid;gap:8px"><div><b>${PIC_NAMA[k]}</b> <span class="mini">· ${PIC_UNTUK[k]} · estimasi ${rp(E[k])}</span></div>
+      <div class="f2"><label>Nama PIC${inp('danaPic.' + k + '.nama', d.nama || '', 'placeholder="nama orang yang menerima dana"')}</label><label>Ditransfer (Rp)${inRp('danaPic.' + k + '.n', d.n || '', 'placeholder="' + (fN(Math.round(E[k])) || '0') + '"')}</label></div>
+      <div class="f2"><label>Tanggal transfer${inp('danaPic.' + k + '.tgl', d.tgl || '', 'type="date"')}</label><label>Dari dompet${dsel('danaPic.' + k + '.dompet', d.dompet)}</label></div>
+      <div id="picsum-${k}">${picSum(F, k)}</div></div>`; }).join('')}
+  </fieldset>`;
+}
+function picSum(F, k) {
+  const d = (F.danaPic || {})[k] || {}, pk = picPakai(F, k), sel = num(d.n) - pk.n, ds = dompetList();
+  const dsel = (f, v) => `<select data-f="${f}">${ds.map(x => opt(x.id, x.nama, (v || 'bca') === x.id)).join('')}</select>`;
+  return num(d.n) ? `<div class="sum"><div><span>Dipakai menurut closing</span><b>${pk.ada ? rp(pk.n) : 'closing belum ada'}</b></div>${pk.tambahan.length ? `<div class="sub"><span>Di luar perkiraan: ${esc(pk.tambahan.map(b => b.ket || 'biaya').join(', '))}</span><span>${rp(pk.tambahan.reduce((a, b) => a + num(b.n), 0))}</span></div>` : ''}<div class="tot"><span>${sel >= 0 ? 'Sisa dikembalikan PIC ke Monza' : 'Kekurangan dibayar Monza ke PIC'}</span><span>${rp(Math.abs(sel))}</span></div></div>
+      ${pk.final ? `<div class="row"><label class="chk"><input type="checkbox" data-f="danaPic.${k}.beresOk"${d.beres && d.beres.tgl ? ' checked' : ''}> Selisih sudah diselesaikan</label>${d.beres && d.beres.tgl ? `<label style="display:flex;gap:6px;align-items:center">tanggal${inp('danaPic.' + k + '.beres.tgl', d.beres.tgl, 'type="date" style="width:auto"')}</label><label style="display:flex;gap:6px;align-items:center">${sel >= 0 ? 'masuk ke' : 'dari'}${dsel('danaPic.' + k + '.beres.dompet', d.beres.dompet)}</label>` : ''}</div>` : '<p class="hint" style="margin:0">Sisa atau kekurangan bisa diselesaikan setelah closing ditutup.</p>'}` : '';
+}
+function picBersih(T) {
+  const o = {};
+  for (const k of ['ups', 'monza']) { const d = (T.danaPic || {})[k]; if (!d || (!num(d.n) && !(d.nama || '').trim())) continue;
+    const r = { nama: (d.nama || '').trim(), n: String(num(d.n) || ''), tgl: d.tgl || '', dompet: d.dompet || 'bca' };
+    if (d.beres && d.beres.tgl) r.beres = { tgl: d.beres.tgl, dompet: d.beres.dompet || 'bca', n: String(num(d.n) - picPakai(T, k).n) };
+    o[k] = r; }
+  if (Object.keys(o).length) T.danaPic = o; else delete T.danaPic;
+}
+function komisiCard(F) {
+  const ks = komisiStatus(F); if (!ks) return '';
+  const { km, st } = ks, ro = !boleh('cf');
+  return `<div class="card"><h3>${km.cara === 'reseller' ? 'Fee reseller' : 'Komisi referral'}</h3><div class="sum"><div><span>${esc(km.nama)} · ${fQ(km.pct)}%</span><b>${rp(km.n)}</b></div><div class="sub"><span>Dasar: total tagihan paket</span><span>${rp(km.dasar)}</span></div></div>
+    ${st === 'sudah' ? `<div class="box ok" style="margin-top:8px">Sudah dibayar ${fDate(F.mitraBayar.tgl, 1)} · ${esc(dompetNama(F.mitraBayar.dompet))} · ${rp(num(F.mitraBayar.n))}${ro ? '' : ' <button class="btn sm ghost" data-a="mtbatal">Batalkan catatan</button>'}</div>`
+    : st === 'batal' ? '<div class="box info" style="margin-top:8px">Acara batal – komisi tidak dibayar (kecuali diputuskan lain).</div>'
+    : st === 'siap' ? `<div class="box warn" style="margin-top:8px">Siap dibayar: acara selesai dan paket lunas.</div>${ro ? '' : `<div class="row" style="margin-top:8px"><input type="date" id="mtTgl" value="${today()}" style="width:auto" aria-label="Tanggal bayar komisi"><select id="mtDompet" style="width:auto" aria-label="Dibayar dari">${dompetList().map(x => opt(x.id, x.nama, x.id === 'bca')).join('')}</select><button class="btn sm pri" data-a="mtbayar">Catat komisi dibayar</button></div>`}`
+    : `<p class="hint" style="margin:8px 0 0">Dibayar setelah acara selesai dan paket lunas${ks.lunas ? '' : ' (invoice belum lunas)'}.</p>`}</div>`;
+}
+function blSum(F) {
+  const b = bagiLabaHit(F); if (!b) return '';
+  const ro = !boleh('cf');
+  return `<div class="sum" style="margin-top:8px"><div><span>Laba event (closing)</span><b class="${sign(b.laba)}">${rp(b.laba)}</b></div>
+      ${b.gM || b.gU ? `<div class="sub"><span>+ honor barista pengganti (dikembalikan dulu)</span><span>${rp(b.gM + b.gU)}</span></div><div><span>Laba sebelum honor pengganti</span><b>${rp(b.L0)}</b></div>` : ''}
+      <div class="tot"><span>Monza (${fQ(Math.round(b.p * 1000) / 10)}%${b.gM ? ' − pengganti' : ''})</span><span class="${sign(b.monza)}">${rp(b.monza)}</span></div>
+      <div class="tot"><span>UPS (${fQ(Math.round((1 - b.p) * 1000) / 10)}%${b.gU ? ' − pengganti' : ''})</span><span class="${sign(b.ups)}">${rp(b.ups)}</span></div></div>
+    ${b.bayar ? `<div class="box ok" style="margin-top:8px">Bagian UPS ${numS(b.bayar.n) >= 0 ? 'dibayar' : 'diterima dari UPS'} ${fDate(b.bayar.tgl, 1)} · ${esc(dompetNama(b.bayar.dompet))} · ${rp(Math.abs(numS(b.bayar.n)))}${ro ? '' : ' <button class="btn sm ghost" data-a="blbatal">Batalkan catatan</button>'}</div>`
+    : `<p class="hint" style="margin:8px 0">Batas bagi laba: <b>${b.batas ? fDate(b.batas) : '—'}</b> (paling lambat H+7 dari pelunasan penuh dan closing).</p>${ro ? '' : `<div class="row"><input type="date" id="blTgl" value="${today()}" style="width:auto" aria-label="Tanggal bagi laba"><select id="blDompet" style="width:auto" aria-label="Dompet">${dompetList().map(x => opt(x.id, x.nama, x.id === 'bca')).join('')}</select><button class="btn sm pri" data-a="blbayar">Catat bagian UPS ${b.ups >= 0 ? 'dibayar' : 'diterima'}</button></div>`}`}`;
+}
+function bagiLabaCard(F) {
+  const b = bagiLabaHit(F); if (!b) return '';
+  const B = F.bagiLaba || {}, ro = !boleh('cf'), dis = ro ? ' disabled' : '';
+  return `<div class="card"><h3>Bagi laba Monza – UPS</h3>
+    <label>Kondisi turun lapangan<select data-f="bagiLaba.kondisi"${dis}>${Object.entries(KONDISI_BL).map(([k, v]) => opt(k, v, b.kondisi === k)).join('')}</select></label>
+    <div class="f3" style="margin-top:8px"><label>Porsi Monza (%)${inp('bagiLaba.porsi', B.porsi ?? '', 'inputmode="decimal" placeholder="' + fQ(dec(atur().porsiMonza)) + '"' + dis)}</label><label>Pengganti Monza (Rp)${inRp('bagiLaba.gantiMonza', B.gantiMonza || '', dis)}</label><label>Pengganti UPS (Rp)${inRp('bagiLaba.gantiUps', B.gantiUps || '', dis)}</label></div>
+    <div id="blsum">${blSum(F)}</div>
+    <p class="hint">Aturan A (kesepakatan tahap 7): pihak yang tidak turun menanggung honor barista penggantinya. Honor pengganti yang dibayar dari uang event sudah ada di Closing; di sini dikembalikan dulu, lalu dikurangkan dari bagian pihak yang tidak turun. Tidak ada yang turun = 50:50 dari laba setelah honor. Rugi dibagi dengan rasio yang sama. Pembayaran ke UPS tercatat di Kas (bukan biaya).</p></div>`;
+}
+const blBersih = T => { const B = T.bagiLaba; if (!B) return; const o = {}; if (B.kondisi && B.kondisi !== 'dua') o.kondisi = B.kondisi; if (String(B.porsi ?? '').trim() !== '') o.porsi = String(dec(B.porsi)); if (num(B.gantiMonza)) o.gantiMonza = String(num(B.gantiMonza)); if (num(B.gantiUps)) o.gantiUps = String(num(B.gantiUps)); if (B.bayar && B.bayar.tgl) o.bayar = B.bayar; if (Object.keys(o).length) T.bagiLaba = o; else delete T.bagiLaba; };
 function perkiraan(T) { // perkiraan untung kotor deal paket (sebelum closing)
   const pk = byId('paket', T.paketId), hk = hitKomp(T), h = hk.rows.length ? hk : null, P = promoOf(T), L = dealLines(T), total = linesTot(L);
-  const modalCup = h && h.cup ? h.modal / h.cup : 0, bonus = P ? P.v.cup : 0, modal = (h ? h.modal : 0) + bonus * modalCup;
-  const biaya = estTot(T), untung = total - modal;
+  const modalCup = h && h.cup ? h.modal / h.cup : 0, bonus = P ? P.v.cup : 0;
+  let modalBonus = bonus * modalCup;
+  if (P && P.v.alt) modalBonus = Object.entries(bonusSebar(T, P)).reduce((a, [id, n]) => { const m = byId('menu', id); return a + n * (m ? hppMenu(m).hpp : modalCup); }, 0); // bonus cup 4 oz
+  const modal = (h ? h.modal : 0) + modalBonus;
+  const biayaBonus = P && P.v.biaya ? P.v.biaya : 0, km = komisiInfo(T, total), komisi = km ? km.n : 0;
+  const biaya = estTot(T) + biayaBonus, untung = total - modal;
   let kb = null; try { kb = kebutuhan(T); } catch (e) { kb = null; } // V17: perkiraan belanja kemasan penuh (kartu Kebutuhan bahan)
   const belanja = kb && kb.rows.length ? kb.total : 0;
-  return { pk, h, P, L, total, bonus, cup: (h ? h.cup : 0) + bonus, modal, untung, biaya, labaBersih: untung - biaya, belanja, labaBelanja: total - belanja - biaya, belanjaKurang: kb ? kb.kurang : [], cad: kb ? kb.cad : 0, lengkap: !!(h && h.lengkap), khusus: kompKhusus(T), paxPaket: pk ? hitPaket(pk).cup : 0 };
+  return { pk, h, P, L, total, bonus, cup: (h ? h.cup : 0) + bonus, modal, untung, biaya, biayaBonus, km, komisi, labaBersih: untung - biaya - komisi, belanja, labaBelanja: total - belanja - biaya - komisi, belanjaKurang: kb ? kb.kurang : [], cad: kb ? kb.cad : 0, lengkap: !!(h && h.lengkap), khusus: kompKhusus(T), paxPaket: pk ? hitPaket(pk).cup : 0 };
 }
 // Kartu ringkasan perkiraan (dipakai di Event dan Penawaran)
 function perkiraanCard(T, judul) {
@@ -1968,11 +2226,13 @@ function perkiraanCard(T, judul) {
     <div><span>Perkiraan modal bahan</span><b>− ${k.h ? rp(k.modal) : '—'}</b></div>
     <div class="tot"><span>Perkiraan untung kotor</span><span class="${sign(k.untung)}">${k.h ? rp(k.untung) : '—'}</span></div>
     ${est.map(b => `<div class="sub"><span>${esc(b.ket || 'Biaya')}</span><span>${num(b.n) ? rp(num(b.n)) : 'belum diisi'}</span></div>`).join('')}
+    ${k.biayaBonus ? `<div class="sub"><span>Biaya bonus promo (${esc(k.P.pr.isiBonus || k.P.pr.nama)})</span><span>${rp(k.biayaBonus)}</span></div>` : ''}
     <div><span>Perkiraan biaya event</span><b>− ${rp(k.biaya)}</b></div>
+    ${k.km ? `<div><span>${k.km.cara === 'reseller' ? 'Fee reseller' : 'Komisi referral'} ${esc(k.km.nama)} (${fQ(k.km.pct)}%)</span><b>− ${rp(k.komisi)}</b></div>` : ''}
     <div class="tot" style="font-size:15px"><span>Perkiraan laba bersih</span><span class="${sign(k.labaBersih)}">${k.h ? rp(k.labaBersih) : '—'}</span></div>
     <div class="sub"><span>Persentase laba dari nilai deal</span><span>${k.h ? pct(k.labaBersih, k.total) : '—'}</span></div>
     ${k.belanja ? `<div style="margin-top:8px"><span>Perkiraan belanja bahan (kemasan penuh${k.cad ? ', cadangan ' + fQ(k.cad) + '%' : ''})</span><b>− ${rp(k.belanja)}</b></div>
-    <div class="sub"><span>Perkiraan biaya event</span><span>− ${rp(k.biaya)}</span></div>
+    <div class="sub"><span>Perkiraan biaya event${k.komisi ? ' + fee/komisi mitra' : ''}</span><span>− ${rp(k.biaya + k.komisi)}</span></div>
     <div class="tot" style="font-size:15px"><span>Laba bersih (belanja penuh)</span><span class="${sign(k.labaBelanja)}">${rp(k.labaBelanja)}</span></div>
     <div class="sub"><span>Persentase laba dari nilai deal</span><span>${pct(k.labaBelanja, k.total)}</span></div>` : ''}</div>
     <p class="hint">${k.h && !k.lengkap ? 'HPP menu belum lengkap – modal bisa lebih besar. ' : ''}${est.some(b => !num(b.n)) ? 'Ada biaya yang belum diisi nominalnya. ' : ''}Laba bersih (untung setelah semua biaya) = nilai deal − modal bahan resep − biaya event.${k.belanja ? ' Laba bersih (belanja penuh) = nilai deal − perkiraan belanja kemasan penuh (dari kartu Kebutuhan bahan) − biaya event; ini yang lebih dekat ke closing modal aktual bila tidak ada stok sisa.' + (k.belanjaKurang.length ? ' Harga beli belum lengkap: ' + esc(k.belanjaKurang.join(', ')) + '.' : '') : ''} Angka aktualnya dihitung di Closing.</p>`;
@@ -2009,6 +2269,7 @@ function skenarioCard(T) {
       <div><span>Biaya tetap event<div class="mini">sewa booth + perkiraan biaya</div></span><b>${rp(s.tetap)}</b></div>
       <div class="tot" style="font-size:15px"><span>BEP (titik balik modal)</span><span>${s.bep ? s.bep + ' cup' : '—'}</span></div></div>
     ${s.kontrib <= 0 ? '<div class="box bad" style="margin-top:8px">Untung per cup nol atau minus: berapa pun cup terjual, event ini rugi. Cek harga jual, HPP, atau persentase bagi hasil.</div>' : ''}
+    ${(() => { const A = atur(), oz = s.target * s.harga, sw = num(T.sewaBooth), w = []; if (sw && oz && sw > oz * dec(A.sewaMaxPct) / 100) w.push(`Sewa booth ${rp(sw)} = ${Math.round(sw / oz * 100)}% dari perkiraan omzet ${rp(oz)} (patokan maks. ${fQ(dec(A.sewaMaxPct))}%) – harus disetujui Monza &amp; UPS lebih dulu.`); if (sw && !oz) w.push(`Isi perkiraan cup terjual untuk mengecek patokan sewa booth maks. ${fQ(dec(A.sewaMaxPct))}% dari perkiraan omzet.`); if (s.bh > dec(A.bagiMaxPct)) w.push(`Bagi hasil panitia ${fQ(s.bh)}% di atas batas internal ${fQ(dec(A.bagiMaxPct))}%.`); return w.length ? `<div class="box warn" style="margin-top:8px"><b>Patokan festival</b><ul>${w.map(x => `<li>${x}</li>`).join('')}</ul></div>` : ''; })()}
     ${ns.length ? `<div class="scroll" style="margin-top:10px"><table class="tbl sk"><thead><tr><th>Cup terjual</th><th class="r">Omzet</th><th class="r">Laba bersih</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
     <p class="hint">${s.target ? `Target = total “Perkiraan cup terjual per menu” (${s.target} cup); rata-rata harga & HPP mengikuti campuran menu itu.` : 'Isi “Perkiraan cup terjual per menu” untuk melihat baris target; sementara rata-rata harga & HPP memakai menu yang dijual dengan porsi sama.'} Omzet = Pendapatan Kotor. BEP (Break Even Point) = jumlah cup agar uang masuk sama dengan semua biaya (laba ± Rp 0). Laba bersih = omzet − bagi hasil − modal bahan − biaya event; belum termasuk potongan QRIS.${s.tanpaHarga.length ? ' Harga belum diatur: ' + esc(s.tanpaHarga.join(', ')) + '.' : ''}${s.hppKurang.length ? ' HPP belum lengkap: ' + esc(s.hppKurang.join(', ')) + '.' : ''}</p>`;
 }
@@ -2022,7 +2283,7 @@ function kebutuhanMenu(T) { // [{m, n, bonus}] jumlah pax/cup per menu
   }
   const K = komposisiOf(T), o = {}, bo = {};
   K.forEach(k => { o[k.menuId] = (o[k.menuId] || 0) + num(k.cup); });
-  const P = promoOf(T); if (P && P.v.cup) { const b = bonusPakai(K, P.v.cup); for (const id in b) { o[id] = (o[id] || 0) + b[id]; bo[id] = b[id]; } }
+  const P = promoOf(T); if (P && P.v.cup) { const b = bonusSebar(T, P, K); for (const id in b) { o[id] = (o[id] || 0) + b[id]; bo[id] = b[id]; } }
   return Object.keys(o).map(id => ({ m: byId('menu', id), n: o[id], bonus: bo[id] || 0 })).filter(x => x.m && x.n);
 }
 // V14: cadangan (%) & ubahan bahan diisi Operation di operation/persiapan/<id event>.json; bila belum ada, dipakai isian awal di event/penawaran
@@ -2031,7 +2292,7 @@ function kebutuhan(T, S) {
   S = S || kbSrc(T);
   const menus = kebutuhanMenu(T), map = {}, kurang = new Set();
   const add = (bid, q) => { const b = byId('bahan', bid); if (!b) { kurang.add('bahan terhapus'); return; } (map[bid] = map[bid] || { b, q: 0 }).q += q; };
-  menus.forEach(({ m, n }) => (m.resep || []).forEach(r => {
+  menus.forEach(({ m, n }) => resepEff(m).forEach(r => {
     if (r.setId) { const st = byId('setkemasan', r.setId); if (!st) { kurang.add('set kemasan terhapus'); return; } (st.isi || []).forEach(x => add(x.bahanId, dec(r.takaran) * dec(x.qty) * n)); }
     else if (r.bahanId) add(r.bahanId, dec(r.takaran) * n);
   }));
@@ -2093,7 +2354,7 @@ function kompEditor(T) {
   const pk = byId('paket', T.paketId);
   if (!pk) return '<p class="hint" style="margin:0">Pilih paket dulu. Komposisi menu awalnya ikut paket, lalu bisa diubah untuk acara ini.</p>';
   kompSiap(T);
-  const ms = D.menu.filter(m => m.aktif !== false || T.komposisi.some(k => k.menuId === m.id)).sort((a, b) => a.nama.localeCompare(b.nama));
+  const ms = menuJual().filter(m => m.aktif !== false || T.komposisi.some(k => k.menuId === m.id)).sort((a, b) => a.nama.localeCompare(b.nama));
   return `<p class="hint" style="margin:0">Mis. 100 pax isi 80 Kopi Susu + 20 Americano. Harga tetap harga paket; yang berubah perkiraan modal bahan, sebaran pax bonus promo, dan isi awal Closing.</p>
     <div class="lines">${T.komposisi.map((k, i) => `<div class="ln" style="grid-template-columns:minmax(0,1fr) 120px 40px"><label>Menu<select data-f="komposisi.${i}.menuId"><option value="">— pilih menu —</option>${ms.map(m => opt(m.id, m.nama, k.menuId === m.id)).join('')}</select></label><label>Jumlah pax${inp('komposisi.' + i + '.cup', k.cup, 'data-t="int" inputmode="numeric"')}</label><button class="btn x" data-a="rmk" data-i="${i}" aria-label="Hapus baris">×</button></div>`).join('')}</div>
     <div class="row"><button class="btn sm" data-a="addk">+ Menu</button></div><div id="kompst">${kompStatus(T)}</div>`;
@@ -2120,6 +2381,7 @@ function promoBox(T) {
   const c = promoCocok(T), P = promoOf(T);
   if (!c.length && !P) return `<div class="box info">Tidak ada promo yang cocok untuk paket, sumber deal, dan tanggal deal ini.</div>`;
   return `<div class="box ${P ? 'ok' : 'info'}">${P ? `Promo berlaku: <b>${esc(P.pr.nama)}</b> – ${esc(promoTxt(P.pr))}${P.v.rp ? ' (senilai ' + rp(P.v.rp) + ')' : ''}.` : 'Promo tidak dipakai.'}${c.length > 1 ? `<div class="mini">Promo lain yang juga cocok (tidak digabung, hanya yang terbesar berlaku): ${c.slice(1).map(x => esc(x.pr.nama)).join(', ')}.</div>` : ''}</div>
+    ${P && P.pr.bentuk === 'cup' && num(P.pr.alt4oz) ? `<label class="chk" style="margin-top:6px"><input type="checkbox" data-f="promoAlt"${T.promoAlt ? ' checked' : ''}> Ganti bonus menjadi ${num(P.pr.alt4oz)} cup 4 oz (khusus acara non-wedding)</label>` : ''}
     <label class="chk" style="margin-top:6px"><input type="checkbox" data-f="promoOff"${T.promoOff ? ' checked' : ''}> Tanpa promo</label>`;
 }
 const sumberList = () => `<datalist id="dl-sumber">${[...new Set(D.promo.map(p => (p.sumber || '').trim()).filter(Boolean).concat(D.events.map(e => (e.sumberDeal || '').trim()).filter(Boolean)))].map(s => `<option value="${esc(s)}">`).join('')}</datalist>`;
@@ -2154,7 +2416,9 @@ ROUTES['commerce/promo'] = id => {
     <div class="sticky">${editing ? `<div class="grid"><fieldset><legend>${ex ? 'Ubah promo' : 'Promo baru'}</legend>
       <label>Nama promo${inp('nama', F.nama, 'placeholder="mis. Wedding Showcase – gratis 50 pax"')}</label>
       <div class="f2"><label>Bentuk bonus<select data-f="bentuk">${Object.entries(BENTUK).map(([k, v]) => opt(k, v, F.bentuk === k)).join('')}</select></label>
-      <label>${F.bentuk === 'cup' ? 'Jumlah pax gratis' : F.bentuk === 'persen' ? 'Potongan (%)' : 'Potongan (Rp)'}${F.bentuk === 'rp' ? inRp('nilai', F.nilai) : inp('nilai', F.nilai, 'inputmode="decimal"')}</label></div>
+      <label>${F.bentuk === 'cup' ? 'Jumlah pax gratis' : F.bentuk === 'persen' ? 'Potongan (%)' : F.bentuk === 'bonus' ? 'Perkiraan biaya bonus ke Monza (Rp)' : 'Potongan (Rp)'}${F.bentuk === 'rp' || F.bentuk === 'bonus' ? inRp('nilai', F.nilai) : inp('nilai', F.nilai, 'inputmode="decimal"')}</label></div>
+      ${F.bentuk === 'cup' ? `<label>Alternatif acara non-wedding: jumlah cup 4 oz <span class="mini">(opsional, mis. 50)</span>${inp('alt4oz', F.alt4oz || '', 'data-t="int" inputmode="numeric" placeholder="kosong = tidak ada"')}</label>` : ''}
+      ${F.bentuk === 'bonus' ? `<label>Isi bonus (tampil di penawaran &amp; invoice)${inp('isiBonus', F.isiBonus || '', 'placeholder="mis. Stiker custom nama pasangan"')}</label><p class="hint" style="margin:0">Bonus berupa barang/layanan, ditulis sebagai baris Rp 0. Perkiraan biayanya mengurangi perkiraan laba; biaya sebenarnya dicatat di Closing.</p>` : ''}
       <div><div class="mini" style="font-weight:700;margin-bottom:6px">Berlaku untuk paket (kosongkan = semua paket)</div>
         ${D.paket.length ? `<div class="f2">${D.paket.map(p => `<label class="chk"><input type="checkbox" data-pk="${esc(p.id)}"${F.paketIds.includes(p.id) ? ' checked' : ''}> ${esc(p.nama)}</label>`).join('')}</div>` : '<p class="hint">Belum ada paket.</p>'}</div>
       <label>Syarat sumber deal (kosongkan = deal dari mana saja)${inp('sumber', F.sumber, 'list="dl-sumber" placeholder="mis. Wedding Showcase"')}</label>${sumberList()}
@@ -2174,7 +2438,8 @@ ROUTES['commerce/promo'] = id => {
   V.act = async (a, b) => {
     if (a === 'save') {
       if (!F.nama.trim()) { toast('Isi nama promo dulu.', 1); return; }
-      if (!(F.bentuk === 'persen' ? dec(F.nilai) : num(F.nilai))) { toast('Isi nilai promo.', 1); return; }
+      if (F.bentuk !== 'bonus' && !(F.bentuk === 'persen' ? dec(F.nilai) : num(F.nilai))) { toast('Isi nilai promo.', 1); return; }
+      if (F.bentuk !== 'cup') delete F.alt4oz; if (F.bentuk !== 'bonus') delete F.isiBonus;
       if (F.dari && F.sampai && F.sampai < F.dari) { toast('Tanggal sampai sebelum tanggal mulai.', 1); return; }
       const isNew = !ex; if (isNew) F.id = uid('PR');
       const r = await put('promo', F, isNew);
@@ -2294,7 +2559,9 @@ async function pnHtml(p) {
     <table><tr><th class="no">No</th><th>Paket / item</th><th class="r">Jumlah</th></tr>
     ${L.map((it, i) => { const q = num(it.q) || 1, h = numS(it.h); return `<tr><td class="no">${i + 1}</td><td>${esc(it.d)}${q > 1 ? ` <span style="color:#7a6253">(${q} × ${rp(Math.abs(h))})</span>` : ''}</td><td class="r">${h < 0 ? '− ' + rp(-h * q) : h ? rp(h * q) : 'Gratis'}</td></tr>`; }).join('')}
     <tr class="tot"><td></td><td>Total</td><td class="r">${rp(tot)}</td></tr></table>`}
+    ${sesiDetail(p) ? `<h2>Sesi layanan</h2><div class="note">${esc(sesiDetail(p))}</div>` : ''}
     ${p.catatan ? `<h2>Keterangan</h2><div class="note">${esc(p.catatan)}</div>` : ''}
+    ${p.jenis !== 'percup' && (p.tgl || today()) >= atur().snkMulai ? `<h2>Syarat &amp; ketentuan</h2><ol style="margin:0;padding-left:18px;line-height:1.6">${atur().snk.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
     <div class="foot"><div class="m">${esc(P.nama)}<br>${P.wa ? 'WhatsApp ' + esc(P.wa) + '<br>' : ''}${P.ig ? 'Instagram ' + esc(P.ig) + '<br>' : ''}${esc(P.alamat || '')}</div><div class="ttd">Hormat kami,<b>${esc(P.nama)}</b></div></div>
   </div></body></html>`;
 }
@@ -2324,7 +2591,7 @@ ROUTES['commerce/penawaran'] = (id, q) => {
   if (!id) return pnList(q);
   const ex = id !== 'baru' ? byId('penawaran', id) : null;
   if (id !== 'baru' && !ex) { go('#/commerce/penawaran'); return; }
-  F = ex ? clone(ex) : { id: '', jenis: q.jenis === 'percup' ? 'percup' : 'paket', tgl: today(), berlaku: plusHari(today(), 14), status: 'draf', klienId: '', eo: '', pic: '', telp: '', acara: '', tglEv: '', lokasi: '', paketId: '', harga: '', items: [], sumberDeal: '', promoId: '', promoOff: false, catatan: '', eventId: '', estBiaya: estDariTpl() };
+  F = ex ? clone(ex) : { id: '', jenis: q.jenis === 'percup' ? 'percup' : 'paket', tgl: today(), berlaku: plusHari(today(), 14), status: 'draf', klienId: '', eo: '', pic: '', telp: '', acara: '', tglEv: '', lokasi: '', zonaId: atur().zonaBaru || '', paketId: '', harga: '', items: [], sumberDeal: '', promoId: '', promoOff: false, catatan: '', eventId: '', estBiaya: estDariTpl() };
   F.items = F.items || []; F.estBiaya = F.estBiaya || []; if (!F.jenis) F.jenis = 'paket'; F.menuIds = F.menuIds || []; F.targetCup = F.targetCup || {};
   if (!ex && q.klien) { F.klienId = q.klien; isiDariKlien(F); }
   if (!ex) setPromo(F);
@@ -2352,6 +2619,7 @@ ROUTES['commerce/penawaran'] = (id, q) => {
         <p class="hint" style="margin:0">Tanggal acara baru wajib saat penawaran dijadikan event. Bila kosong, tidak tampil di PDF dan pesan WA.</p>
       </fieldset>
       ${F.jenis === 'percup' ? pnPercupFs(F, dis) : `<fieldset${dis}><legend>Paket, harga & promo</legend>
+        <div class="f2"><label>Zona lokasi (harga all-in)${zonaSel(F.zonaId)}</label><div class="box info" style="align-self:end;margin:0">${zonaOf(F) ? `Zona ${esc(zonaOf(F).nama)}: harga paket ${numS(zonaOf(F).selisih) ? (numS(zonaOf(F).selisih) > 0 ? '+ ' : '− ') + rp(Math.abs(numS(zonaOf(F).selisih))) : 'standar'} · perkiraan transport ${rp(num(zonaOf(F).transport))} (internal)` : 'Tanpa zona: harga & transport diisi manual.'}</div></div>
         <div class="f2"><label>Paket booth<select data-f="paketId"><option value="">— pilih paket —</option>${pakets.map(p => opt(p.id, p.nama + (num(p.harga) ? ' · ' + rp(num(p.harga)) : ''), F.paketId === p.id)).join('')}</select></label><label>Harga paket ditawarkan (Rp)${inRp('harga', F.harga)}</label></div>
         <div class="mini" style="font-weight:700">Tambahan (opsional, mis. transport luar kota, jam tambahan)</div>
         <div class="lines">${F.items.map((it, i) => `<div class="ln" style="grid-template-columns:minmax(0,1fr) 70px 130px 40px"><label>Keterangan${inp('items.' + i + '.d', it.d)}</label><label>Qty${inp('items.' + i + '.q', it.q, 'data-t="int" inputmode="numeric"')}</label><label>Harga (Rp)${inRp('items.' + i + '.h', it.h)}</label><button class="btn x" data-a="rmi" data-i="${i}" aria-label="Hapus">×</button></div>`).join('')}</div>
@@ -2359,7 +2627,8 @@ ROUTES['commerce/penawaran'] = (id, q) => {
         <div class="f2"><label>Sumber deal${inp('sumberDeal', F.sumberDeal, 'list="dl-sumber" placeholder="mis. Wedding Showcase, Instagram, referensi"')}</label><label>Tanggal penawaran (= tanggal deal)${inp('tgl', F.tgl, 'type="date"')}</label></div>${sumberList()}
         <div id="promo">${promoBox(F)}</div>
       </fieldset>
-      <fieldset${dis}><legend>Komposisi menu acara ini</legend>${kompEditor(F)}</fieldset>`}
+      <fieldset${dis}><legend>Komposisi menu acara ini</legend>${kompEditor(F)}</fieldset>
+      ${sesiFs(F, dis)}${mitraFs(F, dis)}`}
       <fieldset${dis}><legend>Perkiraan biaya event (internal, tidak tampil di PDF)</legend>${estEditor(F, F.jenis === 'percup')}</fieldset>
       <fieldset${dis}><legend>Lain-lain</legend>
         <div class="f2"><label>Berlaku sampai${inp('berlaku', F.berlaku, 'type="date"')}</label><label>Status<select data-f="status">${Object.entries(PN_ST).filter(([k]) => k !== 'diterima' || F.status === 'diterima').map(([k, v]) => opt(k, v, (F.status || 'draf') === k)).join('')}</select></label></div>
@@ -2384,9 +2653,12 @@ ROUTES['commerce/penawaran'] = (id, q) => {
     if (f === 'klienId') { isiDariKlien(F); redraw(); return; }
     if (f === 'jenis') { setPromo(F); redraw(); return; }
     if (F.jenis === 'percup') { calc(f.startsWith('targetCup.') ? false : true); return; }
-    if (f === 'paketId') { const p = byId('paket', F.paketId); if (p && !num(F.harga)) F.harga = String(num(p.harga) || ''); F.komposisi = []; }
+    if (f === 'zonaId') { terapkanZona(F); setPromo(F); redraw(); return; }
+    if (f.startsWith('mitra.')) { if (mitraInput(F, f)) redraw(); else calc(); return; }
+    if (f === 'duaSesi') { redraw(); return; }
+    if (f === 'paketId') { const p = byId('paket', F.paketId); if (zonaOf(F)) terapkanZona(F); else if (p && !num(F.harga)) F.harga = String(num(p.harga) || ''); F.komposisi = []; }
     if (f.startsWith('komposisi.')) { const ks = $('#kompst'); if (ks) ks.innerHTML = kompStatus(F); }
-    if (['paketId', 'harga', 'sumberDeal', 'tgl', 'promoOff'].includes(f) || f.startsWith('items.')) { setPromo(F); if (f === 'paketId' || f === 'promoOff') redraw(); else { const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(F); } }
+    if (['paketId', 'harga', 'sumberDeal', 'tgl', 'promoOff', 'promoAlt'].includes(f) || f.startsWith('items.')) { setPromo(F); if (f === 'paketId' || f === 'promoOff' || f === 'promoAlt') redraw(); else { const pe = $('#promo'); if (pe) pe.innerHTML = promoBox(F); } }
     calc();
   };
   function redraw() { const s = $('#main').scrollTop; draw(); $('#main').scrollTop = s; }
@@ -2396,7 +2668,8 @@ ROUTES['commerce/penawaran'] = (id, q) => {
       F.paketId = ''; F.harga = ''; F.items = []; F.promoId = ''; F.promoOff = false; delete F.komposisi;
       const tc = {}; for (const k in (F.targetCup || {})) if (num(F.targetCup[k])) tc[k] = String(num(F.targetCup[k])); F.targetCup = tc;
       if (!num(F.sewaBooth)) delete F.sewaBooth; if (!bagiPct(F)) delete F.bagiHasil; else F.bagiHasil = String(F.bagiHasil).trim();
-    } else { delete F.menuIds; delete F.targetCup; delete F.sewaBooth; delete F.bagiHasil; F.jenis = 'paket'; }
+      delete F.mitra; delete F.duaSesi; delete F.sesi; delete F.zonaId; delete F.promoAlt;
+    } else { delete F.menuIds; delete F.targetCup; delete F.sewaBooth; delete F.bagiHasil; F.jenis = 'paket'; mitraBersih(F); sesiBersih(F); if (!F.zonaId) delete F.zonaId; if (!F.promoAlt) delete F.promoAlt; }
     kompEstBersih(F); kebutBersih(F);
     const isNew = !ex && !F.id; if (isNew) F.id = nextPnId(F.tgl);
     let r = await put('penawaran', F, isNew || !F._rev);
@@ -2425,7 +2698,7 @@ ROUTES['commerce/penawaran'] = (id, q) => {
       if (dirty && !(await simpan())) return;
       if (F.klienId === '' && F.eo && klienByNama(F.eo)) F.klienId = klienByNama(F.eo).id;
       const ev = F.jenis === 'percup' ? { id: nextEvId(F.tglEv), jenis: 'percup', nama: F.acara || ('Acara ' + (F.eo || '')), tanggal: F.tglEv, lokasi: F.lokasi, status: 'konfirmasi', catatan: F.catatan || '', klienId: F.klienId || '', eo: F.eo, pic: F.pic, telp: F.telp, paketId: '', harga: '', items: [], invoiceNo: '', sewaBooth: F.sewaBooth || '', menuIds: clone(F.menuIds || []), tglDeal: F.tgl, sumberDeal: F.sumberDeal || '', promoId: '', promoOff: false, penawaranId: F.id, estBiaya: clone(F.estBiaya || []), ...(bagiPct(F) ? { bagiHasil: F.bagiHasil } : {}), ...(Object.keys(F.targetCup || {}).length ? { targetCup: clone(F.targetCup) } : {}), ...(F.cadangan ? { cadangan: F.cadangan } : {}), ...(F.bahanEdit ? { bahanEdit: clone(F.bahanEdit) } : {}) }
-        : { id: nextEvId(F.tglEv), jenis: 'paket', nama: F.acara || ('Acara ' + (F.eo || '')), tanggal: F.tglEv, lokasi: F.lokasi, status: 'konfirmasi', catatan: F.catatan || '', klienId: F.klienId || '', eo: F.eo, pic: F.pic, telp: F.telp, paketId: F.paketId, harga: F.harga, items: clone(F.items || []), invoiceNo: '', sewaBooth: '', menuIds: [], sumberDeal: F.sumberDeal || '', tglDeal: F.tgl, promoId: F.promoId || '', promoOff: !!F.promoOff, penawaranId: F.id, estBiaya: clone(F.estBiaya || []), ...(F.cadangan ? { cadangan: F.cadangan } : {}), ...(F.bahanEdit ? { bahanEdit: clone(F.bahanEdit) } : {}), ...(kompKhusus(F) ? { komposisi: kompBersih(F.komposisi) } : {}) };
+        : { id: nextEvId(F.tglEv), jenis: 'paket', nama: F.acara || ('Acara ' + (F.eo || '')), tanggal: F.tglEv, lokasi: F.lokasi, status: 'konfirmasi', catatan: F.catatan || '', klienId: F.klienId || '', eo: F.eo, pic: F.pic, telp: F.telp, paketId: F.paketId, harga: F.harga, items: clone(F.items || []), invoiceNo: '', sewaBooth: '', menuIds: [], sumberDeal: F.sumberDeal || '', tglDeal: F.tgl, promoId: F.promoId || '', promoOff: !!F.promoOff, penawaranId: F.id, estBiaya: clone(F.estBiaya || []), ...(F.cadangan ? { cadangan: F.cadangan } : {}), ...(F.bahanEdit ? { bahanEdit: clone(F.bahanEdit) } : {}), ...(kompKhusus(F) ? { komposisi: kompBersih(F.komposisi) } : {}), ...(F.zonaId ? { zonaId: F.zonaId } : {}), ...(F.mitra ? { mitra: clone(F.mitra) } : {}), ...(F.duaSesi ? { duaSesi: true, sesi: clone(F.sesi || []) } : {}), ...(F.promoAlt ? { promoAlt: true } : {}) };
       let r = await put('events', ev, true);
       if (!r.ok && r.code === 'exists') { await loadAll(); ev.id = nextEvId(F.tglEv); r = await put('events', ev, true); }
       if (!r.ok) { saveErr(r, 'Event'); return; }
@@ -2536,7 +2809,34 @@ function iphoneData() {
   };
 }
 let iphTimer = null, iphLast = '';
-function iphoneJadwal(ms = 4000) { clearTimeout(iphTimer); if (isAdmin() && MIG) iphTimer = setTimeout(simpanIphone, ms); } // V14: hanya laptop Admin
+// ---------- Online V1.1: file ringkasan untuk widget iPhone Claude (folder data › Ringkasan Widget/Monza Widget.json) ----------
+// Ditulis website (semua peran) setiap data berubah; widget cukup membaca satu file ini (data selalu terbaru, tanpa menghitung ulang).
+let wgTimer = 0, wgLast = '';
+function widgetData() {
+  const t = today(), mon = t.slice(0, 7), RB = ringkasBulan(mon), saldo = saldoDompet(t), ds = dompetList();
+  const evNext = D.events.filter(e => e.tanggal >= t && !['batal', 'ditutup'].includes(evState(e))).sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+  const evRow = e => { const inv = evInvoice(e), pk = byId('paket', e.paketId), pax = e.jenis === 'paket' ? (perkiraan(e).cup || null) : null;
+    return { id: e.id, nama: e.nama, tanggal: e.tanggal, tanggalSelesai: e.tanggalSelesai || '', jenis: e.jenis, paket: pk ? pk.nama : e.jenis === 'percup' ? 'Per cup' : '', pax, lokasi: e.lokasi || '', klien: e.eo || '', status: evState(e),
+      bayar: inv ? (inv.batal ? 'batal' : invStatus(inv) === 'Lunas' ? 'lunas' : invPaid(inv) > 0 ? 'dp' : 'belum bayar') : (e.jenis === 'paket' ? 'belum ada invoice' : ''), sisa: inv && !inv.batal ? Math.max(0, invTot(inv) - invPaid(inv)) : null, link: '#/commerce/event/' + e.id }; };
+  const tagih = D.invoices.filter(x => !x.batal && invTot(x) - invPaid(x) > 0).sort((a, b) => (invLate(b) - invLate(a)) || String(a.jatuh || '').localeCompare(String(b.jatuh || '')));
+  const tunggu = D.events.filter(e => evState(e) === 'closing').sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+  const dekat = evNext[0] || null; let belanja = null;
+  if (dekat) { try { const k = kebutuhan(dekat); belanja = { eventId: dekat.id, nama: dekat.nama, tanggal: dekat.tanggal, total: Math.round(k.total), cadangan: k.cad, kurangHarga: k.kurang, item: k.rows.map(r => ({ nama: r.b.nama, jumlah: Math.round(r.siap * 100) / 100, satuan: satP(r.b), beli: r.pack ? r.pack + ' × ' + fQ(r.bj) + ' ' + satP(r.b) : '', rp: Math.round(r.biaya), kemasan: r.b.kategori === 'kemasan' })) }; } catch (e) { belanja = null; } }
+  return { fmt: 'monza-widget', fv: 1, dibuat: new Date().toISOString(), tanggal: t, versi: INFO.version || '', oleh: SESI ? SESI.nama : '',
+    eventBerikut: evNext.slice(0, 5).map(evRow),
+    tagihan: { jumlah: tagih.length, totalSisa: tagih.reduce((a, x) => a + invTot(x) - invPaid(x), 0), lewatBatas: tagih.filter(invLate).length, daftar: tagih.slice(0, 8).map(x => ({ no: x.no, klien: x.eo || '', acara: x.acara || '', tglEvent: x.tglEv || '', sisa: invTot(x) - invPaid(x), batas: x.jatuh || '', lewat: invLate(x) })) },
+    kas: { total: sumv(saldo), saldoAwalDiisi: ds.some(d => num(d.saldoAwal) || d.tglSaldoAwal), dompet: ds.map(d => ({ id: d.id, nama: d.nama, saldo: saldo[d.id] || 0 })) },
+    labaBulanIni: { bulan: mon, omzet: RB.omzet, labaEvent: RB.labaEvent, pengeluaranLuar: RB.totalLuar, labaBersih: RB.labaBersih, eventDitutup: RB.tutup.length, belumDitutup: RB.belum.length },
+    menungguClosing: tunggu.slice(0, 8).map(e => ({ id: e.id, nama: e.nama, tanggal: e.tanggal, jenis: e.jenis, draf: !!byId('closing', e.id) })),
+    belanjaTerdekat: belanja };
+}
+function widgetJadwal(ms = 5000) { clearTimeout(wgTimer); if (api.saveWidget && SESI) wgTimer = setTimeout(simpanWidget, ms); }
+async function simpanWidget() {
+  try { const d = widgetData(), sig = JSON.stringify({ ...d, dibuat: '' }); if (sig === wgLast) return true;
+    const r = await api.saveWidget(JSON.stringify(d, null, 1)); if (r && r.ok) { wgLast = sig; return true; } } catch (e) { /* dicoba lagi saat data berubah */ }
+  return false;
+}
+function iphoneJadwal(ms = 4000) { widgetJadwal(); clearTimeout(iphTimer); if (isAdmin() && MIG) iphTimer = setTimeout(simpanIphone, ms); } // V14: hanya laptop Admin
 async function simpanIphone() {
   if (!api.saveIphone || !isAdmin()) return false;
   try {
@@ -2930,6 +3230,7 @@ const PDEF = { nama: 'Monza Coffee', alamat: 'Bogor, Indonesia', wa: '+62 851-23
 ROUTES['pengaturan'] = () => {
   F = { ...PDEF, ...(PROF.data || {}) };
   F.biayaTpl = clone(biayaTpl());
+  F.aturan = clone(atur()); F.aturan.snkTeks = F.aturan.snk.join('\n'); // Online V1.1
   const rev0 = PROF.rev;
   let AK = null; // V14: daftar akun (Admin)
   if (isAdmin()) api.akunList().then(r => { if (r && r.ok) { AK = r.akun.map(a => ({ ...a, sandi: '' })); const el = $('#akunBox'); if (el) el.innerHTML = akunHtml(); } });
@@ -2985,6 +3286,19 @@ ROUTES['pengaturan'] = () => {
       <div class="lines">${F.biayaTpl.map((b, i) => `<div class="ln" style="grid-template-columns:minmax(0,1fr) 150px 40px"><label>Keterangan${inp('biayaTpl.' + i + '.ket', b.ket, 'placeholder="mis. Transport"')}</label><label>Nominal biasa (Rp)${inRp('biayaTpl.' + i + '.n', b.n)}</label><button class="btn x" data-a="rmt" data-i="${i}" aria-label="Hapus">×</button></div>`).join('') || '<p class="hint" style="margin:0">Template kosong.</p>'}</div>
       <div class="row"><button class="btn sm" data-a="addt">+ Biaya tetap</button><span class="sp"></span><button class="btn pri" data-a="prof">Simpan template</button></div>
     </fieldset>
+    <fieldset><legend>Aturan harga &amp; kerja sama (2027)</legend>
+      <p class="hint" style="margin:0">Dipakai di event &amp; penawaran paket: harga all-in = harga paket (zona Standar) + selisih zona; perkiraan transport ikut zona. Juga fee/komisi mitra, honor barista pengganti, porsi bagi laba Monza–UPS, patokan festival, serta syarat &amp; ketentuan di penawaran dan invoice.</p>
+      <div class="mini" style="font-weight:700">Zona harga</div>
+      <div class="lines">${F.aturan.zona.map((z, i) => `<div class="ln" style="grid-template-columns:minmax(0,1fr) 130px 130px 40px"><label>Nama zona${inp('aturan.zona.' + i + '.nama', z.nama, 'placeholder="mis. Kota Bogor"')}</label><label>Selisih harga (Rp)${inp('aturan.zona.' + i + '.selisih', z.selisih, 'inputmode="numeric" placeholder="-150000"')}</label><label>Transport (Rp)${inRp('aturan.zona.' + i + '.transport', z.transport)}</label><button class="btn x" data-a="rmz" data-i="${i}" aria-label="Hapus zona">×</button></div>`).join('')}</div>
+      <div class="row"><button class="btn sm" data-a="addz">+ Zona</button><label style="display:flex;gap:6px;align-items:center;margin-left:auto">Zona bawaan data baru<select data-f="aturan.zonaBaru"><option value="">— tanpa zona —</option>${F.aturan.zona.map(z => opt(z.id, z.nama, F.aturan.zonaBaru === z.id)).join('')}</select></label></div>
+      <p class="hint" style="margin:0">Selisih harga boleh minus (diskon), mis. <b>-150000</b> untuk Kota Bogor.</p>
+      <div class="f3"><label>Fee reseller (%)${inp('aturan.resellerPct', F.aturan.resellerPct, 'inputmode="decimal"')}</label><label>Komisi referral (%)${inp('aturan.referralPct', F.aturan.referralPct, 'inputmode="decimal"')}</label><label>Honor barista per slot (Rp)${inRp('aturan.honor', F.aturan.honor)}</label></div>
+      <div class="f3"><label>Porsi laba Monza (%)${inp('aturan.porsiMonza', F.aturan.porsiMonza, 'inputmode="decimal"')}</label><label>Sewa booth festival maks. (% omzet)${inp('aturan.sewaMaxPct', F.aturan.sewaMaxPct, 'inputmode="decimal"')}</label><label>Bagi hasil panitia maks. (%)${inp('aturan.bagiMaxPct', F.aturan.bagiMaxPct, 'inputmode="decimal"')}</label></div>
+      <label>Syarat &amp; ketentuan (satu baris = satu butir)<textarea data-f="aturan.snkTeks" style="min-height:150px">${esc(F.aturan.snkTeks)}</textarea></label>
+      <label>Berlaku untuk penawaran &amp; invoice bertanggal mulai${inp('aturan.snkMulai', F.aturan.snkMulai, 'type="date"')}</label>
+      <p class="hint" style="margin:0">Penawaran &amp; invoice sebelum tanggal ini tetap memakai syarat lama (pelunasan H-14, DP tidak dapat dikembalikan).</p>
+      <div class="row"><span class="sp"></span><button class="btn pri" data-a="prof">Simpan aturan</button></div>
+    </fieldset>
     <fieldset><legend>Data Monza Coffee (kop invoice)</legend>
       <label>Nama usaha${inp('nama', F.nama)}</label>
       <div class="f2"><label>Instagram${inp('ig', F.ig)}</label><label>WhatsApp${inp('wa', F.wa, 'inputmode="tel"')}</label></div>
@@ -3039,10 +3353,15 @@ ROUTES['pengaturan'] = () => {
     }
     if (a === 'qrdel') { F.qris = ''; dirty = true; draw(); }
     if (a === 'addt') { F.biayaTpl.push({ ket: '', n: '' }); dirty = true; draw(); }
+    if (a === 'addz') { F.aturan.zona.push({ id: uid('ZN'), nama: '', selisih: '0', transport: '' }); dirty = true; draw(); }
+    if (a === 'rmz') { F.aturan.zona.splice(+b.dataset.i, 1); dirty = true; draw(); }
     if (a === 'rmt') { F.biayaTpl.splice(+b.dataset.i, 1); dirty = true; draw(); }
     if (a === 'prof') {
       const { _rev, _upd, _dev, ...p } = F;
       p.biayaTpl = (F.biayaTpl || []).filter(x => (x.ket || '').trim()).map(x => ({ ket: x.ket.trim(), n: String(num(x.n) || '') }));
+      { const A = F.aturan, pc = v => String(dec(v) || 0); // Online V1.1: aturan harga & kerja sama
+        const zona = (A.zona || []).filter(z => (z.nama || '').trim()).map(z => ({ id: z.id || uid('ZN'), nama: z.nama.trim(), selisih: String(numS(z.selisih)), transport: String(num(z.transport) || '') }));
+        p.aturan = { zona, zonaBaru: zona.some(z => z.id === A.zonaBaru) ? A.zonaBaru : '', resellerPct: pc(A.resellerPct), referralPct: pc(A.referralPct), honor: String(num(A.honor) || ''), porsiMonza: pc(A.porsiMonza), sewaMaxPct: pc(A.sewaMaxPct), bagiMaxPct: pc(A.bagiMaxPct), snk: String(A.snkTeks || '').split('\n').map(x => x.trim()).filter(Boolean), snkMulai: A.snkMulai || '' }; }
       const r = await api.setProfil(p, rev0);
       if (!r.ok) { toast('Data Monza baru saja diubah dari perangkat lain' + (r.current && r.current._dev ? ' (' + r.current._dev + ')' : '') + '. Versi terbaru dimuat — ulangi perubahan lalu simpan lagi.', 1); PROF = await api.getProfil(); dirty = false; rerender(); return; }
       PROF = { data: r.rec, rev: r.rec._rev }; dirty = false; toast('Data Monza & template biaya tersimpan.'); rerender();
